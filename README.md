@@ -36,6 +36,7 @@ This repo is structured by namespace and app: `pv-monitoring/<namespace>/<app>`.
 Software versions including helm chart versions are maintained in deploy.sh and yaml files. Versions are kept up-to-ate by the [renovate bot](https://docs.renovatebot.com/).
 
 Important release notes
+- [btproxy](https://github.com/yuzi-co/btproxy/releases)
 - [cloudnative-pg](https://cloudnative-pg.io/documentation/current/installation_upgrade/#upgrades)
 - [csi-driver-smb](https://github.com/kubernetes-csi/csi-driver-smb/releases)
 - [homeassistant](https://www.home-assistant.io/blog/categories/release-notes/)

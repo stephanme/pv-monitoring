@@ -640,6 +640,17 @@ sync:
         - "v2\\.1[0-8]\\..*"
         - "v2\\.\\d\\..*"
         - "v[01].*"
+  - source: ghcr.io/yuzi-co/btproxy
+    target: registry.fritz.box/ghcr.io/yuzi-co/btproxy
+    type: repository
+    platforms: *x-platforms
+    tags:
+      allow:
+        - "\\d+\\.\\d+\\.\\d+"
+      deny:
+        - "0\\.7\\.4"
+        - "0\\.7\\.[0-3]"
+        - "0\\.[0-6]\\.\\d+"
   # quay.io
   - source: quay.io/jetstack/cert-manager-controller
     target: registry.fritz.box/quay.io/jetstack/cert-manager-controller

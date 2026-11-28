@@ -1,0 +1,127 @@
+---
+# Bluetooth proxy for Home Assistant on pi2's onboard adapter, so HA gets BLE without an ESP32.
+# Speaks the ESPHome Bluetooth proxy API on TCP 6053 -> add it in HA with the ESPHome integration.
+# Host prep (mask bluetoothd, bring up hci0) is a prerequisite, see README.md.
+# labels and selectors are injected by the labels block in kustomization.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: btproxy
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+    spec:
+      # the radio is soldered to pi2
+      nodeSelector:
+        kubernetes.io/hostname: pi2
+      # Bluetooth (HCI) sockets live in the network namespace, so the pod needs the host's
+      hostNetwork: true
+      # the kernel backend uses the bluetooth management socket: needs root
+      securityContext:
+        runAsUser: 0
+        runAsGroup: 0
+      initContainers:
+        # fails loudly instead of crash-looping when pi2's adapter is not up
+        # image intentionally untagged (:latest): already mirrored by regsync, not meant to be pinned
+        - name: wait-for-hci
+          image: busybox
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -c
+            - |
+              until [ -e /sys/class/bluetooth/hci0 ]; do
+                echo "waiting for hci0 on pi2 (see README.md: host prep)"; ls -l /sys/class/bluetooth || true; sleep 10
+              done
+          securityContext:
+            runAsUser: 0
+          volumeMounts:
+            - name: sys-bluetooth
+              mountPath: /sys/class/bluetooth
+              readOnly: true
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+      containers:
+        - name: btproxy
+          image: ghcr.io/yuzi-co/btproxy
+          imagePullPolicy: IfNotPresent
+          args:
+            # pinned so HA keeps one proxy identity across pod restarts
+            - "-name=btproxy-pi2"
+            - "-friendly-name=Bluetooth proxy pi2"
+            # btproxy has the controller to itself; refuses to start while bluetoothd runs
+            - "-backend=kernel"
+            # keep in sync with the initContainer check
+            - "-adapter=hci0"
+            - "-scan-mode=active"
+            - "-connections=3"
+            - "-bond-dir=/var/lib/btproxy"
+            # HA is in-cluster and is pointed at the Service by hand, so no mDNS needed
+            - "-mdns=false"
+            # OFF on purpose: the watchdog's recovery is an adapter power cycle, and a power cycle
+            # drops the Broadcom patchram (SYN43711A0.hcd) - after that the controller answers
+            # basic commands but every LE command fails with EIO, so a "recovered" adapter is
+            # worse than a silent one. Re-attach the UART instead, see README.md.
+            - "-stall-timeout=0"
+          ports:
+            - name: api
+              containerPort: 6053
+              protocol: TCP
+          # no liveness/readiness probes on purpose: the image is FROM scratch (no shell, so
+          # tcpSocket would be all there is) and a tcpSocket probe only proves port 6053 is open -
+          # each one logs a connect/disconnect pair in btproxy and a readiness flip would drop HA's
+          # live connection. Fatal problems exit the process (visible as CrashLoopBackOff) and a
+          # silent radio is recovered by -stall-timeout itself.
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+              add:
+                # raw HCI monitor + bluetooth management socket
+                - NET_RAW
+                - NET_ADMIN
+            # if the log shows "operation not permitted" while creating an HCI socket,
+            # runc's default profile blocks AF_BLUETOOTH here -> seccompProfile: Unconfined
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+          volumeMounts:
+            # bonds of paired devices; on the node, not in Longhorn (local hardware)
+            - name: bonds
+              mountPath: /var/lib/btproxy
+      volumes:
+        - name: sys-bluetooth
+          hostPath:
+            path: /sys/class/bluetooth
+            type: Directory
+        - name: bonds
+          hostPath:
+            path: /var/lib/btproxy
+            type: DirectoryOrCreate
+---
+# HA connects to this name; a hostNetwork pod's endpoint is the node IP, so it works from any
+# namespace and would survive moving the proxy to another node (e.g. a USB dongle).
+apiVersion: v1
+kind: Service
+metadata:
+  name: btproxy
+spec:
+  ports:
+    - name: api
+      port: 6053
+      targetPort: api
+      protocol: TCP
+  selector: {}
