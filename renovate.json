@@ -81,6 +81,18 @@
       "datasourceTemplate": "github-releases",
       "packageNameTemplate": "k3s-io/k3s",
       "versioningTemplate": "semver-coerced"
+    },
+    {
+      "customType": "regex",
+      "description": "Update Traefik plugin versions (Yaegi plugins, not container images)",
+      "managerFilePatterns": [
+        "/\\/traefik-config\\.yaml$/"
+      ],
+      "matchStrings": [
+        "#\\s*renovate:\\s*TraefikPlugin\\s+depName=(?<depName>\\S+)\\s+version:\\s*\"?(?<currentValue>[^\\s\"]+)\"?\\s"
+      ],
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "semver"
     }
   ],
   "packageRules": [

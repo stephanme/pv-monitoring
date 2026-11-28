@@ -67,6 +67,18 @@ spec:
     additionalArguments:
       - --api.basepath=/traefik
       - --entrypoints.web.transport.respondingtimeouts.readtimeout=0  # no timeout, needed for regsync
+    # Yaegi middleware plugins. Traefik downloads them from GitHub into the emptyDir the
+    # chart mounts at /plugins-storage, so every Traefik pod needs egress to github.com at
+    # startup. abortOnPluginFailure stays false: a failed download only breaks the routes
+    # that use the plugin (today: https://longhorn.stephanme.de, see ../longhorn-system/README.md),
+    # Traefik itself still starts. The plugin name below is the key used in `Middleware`
+    # resources (spec.plugin.<name>), so renaming it means renaming every usage.
+    experimental:
+      plugins:
+        traefik-oidc-auth:
+          moduleName: "github.com/sevensolutions/traefik-oidc-auth"
+          # renovate: TraefikPlugin depName=sevensolutions/traefik-oidc-auth
+          version: "v0.24.0"
     metrics:
       prometheus:
         service:

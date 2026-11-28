@@ -2,8 +2,8 @@
 # Used to live at http://k3s.fritz.box/longhorn (path prefix + strip rewrites);
 # both hostnames now serve the UI at / so no path rewriting is needed.
 ---
-# The Longhorn UI has no login of its own - every route is protected by basic
-# auth (Secret longhorn-ui-basic-auth, see secrets.yaml.template).
+# The Longhorn UI has no login of its own - the plain http LAN route is protected
+# by basic auth (Secret longhorn-ui-basic-auth, see secrets.yaml.template).
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
 metadata:
@@ -12,6 +12,44 @@ metadata:
 spec:
   basicAuth:
     secret: longhorn-ui-basic-auth
+---
+# https route: Pocket ID single sign-on, admins only.
+#
+# traefik-oidc-auth (Yaegi plugin, enabled in ../kube-system/traefik/traefik-config.yaml);
+# the key below must match the name under experimental.plugins there.
+#
+# * Values marked urn:k8s:secret:<name>:<key> are resolved by Traefik from the Secret in the
+#   namespace of THIS Middleware (longhorn-system), so nothing secret is stored in git. If the
+#   Secret or a key is missing the Middleware is considered invalid and Traefik does not serve
+#   the route at all - check http://longhorn.fritz.box (basic auth) in that case.
+# * groups comes from the Pocket ID user group membership (scope groups, ID token claim).
+#   The group name is the technical name shown as "name" in Pocket ID, not the friendly name.
+# * CheckOnEveryRequest re-evaluates the claim, so removing a user from the Pocket ID group
+#   takes effect once their ID token is refreshed instead of only at the next login.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: longhorn-oidc
+  namespace: longhorn-system
+spec:
+  plugin:
+    traefik-oidc-auth:
+      Secret: "urn:k8s:secret:longhorn-oidc:plugin-secret"
+      Provider:
+        Url: "https://pocketid.stephanme.de"
+        ClientId: "urn:k8s:secret:longhorn-oidc:client-id"
+        ClientSecret: "urn:k8s:secret:longhorn-oidc:client-secret"
+      Scopes: ["openid", "profile", "email", "groups"]
+      # must match the Callback URL of the Pocket ID client, /oidc/callback is the plugin default
+      CallbackUri: "/oidc/callback"
+      LogoutUri: "/logout"
+      # must be registered as Logout Callback URL in Pocket ID
+      PostLogoutRedirectUri: "https://longhorn.stephanme.de/"
+      Authorization:
+        CheckOnEveryRequest: true
+        AssertClaims:
+          - Name: groups
+            AnyOf: ["admins"]
 ---
 # Let's Encrypt cert via netcup DNS-01 (see cert-manager-system/README.md).
 # longhorn.stephanme.de already resolves in the LAN: dnsmasq serves
@@ -41,7 +79,7 @@ spec:
     scheme: https
     permanent: true
 ---
-# plain http LAN route (kept for LAN clients, never redirected)
+# plain http LAN route (kept for LAN clients, never redirected, basic auth)
 apiVersion: traefik.io/v1alpha1
 kind: IngressRoute
 metadata:
@@ -91,7 +129,7 @@ spec:
     - match: Host(`longhorn.stephanme.de`)
       kind: Rule
       middlewares:
-        - name: longhorn-auth
+        - name: longhorn-oidc
       services:
         - name: longhorn-frontend
           namespace: longhorn-system
