@@ -1,21 +1,54 @@
 ---
-# zigbee2mqtt UI is served under homeassistant.fritz.box/zigbee2mqtt/ (no own hostname)
-apiVersion: traefik.io/v1alpha1
-kind: IngressRoute
-metadata:
-  name: zigbee2mqtt
-spec:
-  entryPoints:
-    - web
-  routes:
-  - kind: Rule
-    match: Host(`homeassistant.fritz.box`) && PathPrefix(`/zigbee2mqtt/`)
-    middlewares:
-    - name: zigbee2mqtt-stripprefix
-    services:
-    - name: zigbee2mqtt
-      port: 8080
+# zigbee2mqtt UI: https://homeassistant.stephanme.de/zigbee2mqtt/ with Pocket ID single
+# sign-on (admins only). http://homeassistant.fritz.box/zigbee2mqtt/ is not served any more,
+# it only redirects, because the UI has no login of its own.
+#
+# The IngressRoute deliberately keeps the old name `zigbee2mqtt` instead of the `-tls` suffix
+# used elsewhere: this directory is deployed with `kubectl apply -k`, which does not prune, so
+# a renamed route would leave the plain-http route of the UI running next to the new one.
 ---
+# Pocket ID single sign-on, admins only - same pattern as
+# ../../longhorn-system/ingress.yaml and ../../kube-system/traefik/dashboard-ingress.yaml.
+#
+# * Values marked urn:k8s:secret:<name>:<key> are resolved by Traefik from the Secret in the
+#   namespace of THIS Middleware (homeassistant), so nothing secret is stored in git. If the
+#   Secret or a key is missing the Middleware is considered invalid and Traefik does not
+#   serve the route at all - kubectl -n homeassistant get secret zigbee2mqtt-oidc to check.
+# * groups comes from the Pocket ID user group membership (scope groups, ID token claim).
+# * CheckOnEveryRequest re-evaluates the claim, so removing a user from the Pocket ID group
+#   takes effect once their ID token is refreshed instead of only at the next login.
+# * UnauthenticatedBehavior stays Auto: HTML requests get redirected to Pocket ID, while the
+#   UI's XHR/websocket calls get a plain 401 instead of a cross-origin redirect.
+# * CallbackUri and LogoutUri are under the /zigbee2mqtt/ prefix because that is what the
+#   route matches, and because this middleware runs BEFORE zigbee2mqtt-stripprefix - the
+#   plugin has to see the unstripped path. The websocket of the UI is not affected: it is
+#   same-origin and sends the session cookie.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: zigbee2mqtt-oidc
+spec:
+  plugin:
+    traefik-oidc-auth:
+      Secret: "urn:k8s:secret:zigbee2mqtt-oidc:plugin-secret"
+      Provider:
+        Url: "https://pocketid.stephanme.de"
+        ClientId: "urn:k8s:secret:zigbee2mqtt-oidc:client-id"
+        ClientSecret: "urn:k8s:secret:zigbee2mqtt-oidc:client-secret"
+      Scopes: ["openid", "profile", "email", "groups"]
+      # must be registered as Callback URL of the Pocket ID client
+      CallbackUri: "https://homeassistant.stephanme.de/zigbee2mqtt/oidc/callback"
+      LogoutUri: "/zigbee2mqtt/logout"
+      # must be registered as Logout Callback URL in Pocket ID
+      PostLogoutRedirectUri: "https://stephanme.de/"
+      Authorization:
+        CheckOnEveryRequest: true
+        AssertClaims:
+          - Name: groups
+            AnyOf: ["admins"]
+---
+# the UI is built for the host root, so the prefix is stripped - unchanged from the old
+# plain-http route (zigbee2mqtt/config.yaml has no frontend.base_url).
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
 metadata:
@@ -24,3 +57,59 @@ spec:
   stripPrefix:
     prefixes:
       - /zigbee2mqtt/
+      # the first matching prefix wins, this one makes .../zigbee2mqtt (no slash) work
+      - /zigbee2mqtt
+---
+# old bookmarks and the old homepage link: 301 from the fritz.box name to the https UI.
+# Without this route the path would fall through to the Home Assistant catch-all of that
+# host and end in a Home Assistant 404 page.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: zigbee2mqtt-redirect-https
+spec:
+  redirectRegex:
+    regex: ^https?://homeassistant\.fritz\.box/zigbee2mqtt(/.*)?$
+    replacement: https://homeassistant.stephanme.de/zigbee2mqtt$1
+    permanent: true
+---
+# https route (longer rule than the Home Assistant catch-all of the same entrypoint, so it
+# wins for this path without an explicit priority)
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: zigbee2mqtt
+spec:
+  entryPoints:
+    - websecure
+  routes:
+  - kind: Rule
+    # PathPrefix without the trailing slash also covers .../zigbee2mqtt (no slash)
+    match: Host(`homeassistant.stephanme.de`) && PathPrefix(`/zigbee2mqtt`)
+    middlewares:
+    # order matters: OIDC first (its callback/logout paths are the unstripped ones)
+    - name: zigbee2mqtt-oidc
+    - name: zigbee2mqtt-stripprefix
+    services:
+    - name: zigbee2mqtt
+      port: 8080
+  tls:
+    secretName: homeassistant-stephanme-de
+---
+# plain http on the fritz.box name is only a redirect now
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: zigbee2mqtt-http-redirect
+spec:
+  entryPoints:
+    - web
+  routes:
+  - kind: Rule
+    match: Host(`homeassistant.fritz.box`) && PathPrefix(`/zigbee2mqtt`)
+    middlewares:
+    - name: zigbee2mqtt-redirect-https
+    services:
+    # never reached, a redirect middleware short-circuits the route
+    - name: zigbee2mqtt
+      port: 8080
