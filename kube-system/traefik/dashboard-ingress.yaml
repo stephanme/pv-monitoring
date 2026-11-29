@@ -1,0 +1,171 @@
+# Everything Traefik serves *itself* on k3s.stephanme.de:
+#
+#   https://k3s.stephanme.de/traefik/dashboard/  the dashboard, Pocket ID SSO, admins only
+#   http://k3s.stephanme.de/traefik/...          301 to the same URL on https
+#   anything else on http(s)://k3s.stephanme.de   redirect to the homepage https://stephanme.de
+#
+# There is deliberately no plain http route for the dashboard: see the table in ../README.md
+# and the break-glass recipe there.
+#
+# This replaces the route the Helm chart used to create (ingressRoute.dashboard.enabled is
+# false in traefik-config.yaml now). That route had no Host() match, so the dashboard was
+# readable over plain http on *every* hostname of the entrypoint.
+#
+# The dashboard route covers the whole /traefik prefix because --api.basepath=/traefik (see
+# traefik-config.yaml) puts the UI at /traefik/dashboard/, the API at /traefik/api/ and the
+# plugin callback at /traefik/oidc/callback - the callback is handled by the middleware on
+# this route, so it has to be inside the match rule.
+#
+# Priorities are set explicitly so that the /traefik routes always win over the "redirect to
+# the homepage" catch-all of the same entrypoint, instead of relying on Traefik deriving the
+# priority from the length of the rule.
+---
+# https dashboard: Pocket ID single sign-on, admins only.
+#
+# traefik-oidc-auth (Yaegi plugin, enabled in traefik-config.yaml next to this file); the
+# key below must match the name under experimental.plugins there. Same pattern as
+# ../../longhorn-system/ingress.yaml, and the same Pocket ID client as Headlamp and the
+# kube-apiserver: Pocket ID allows several callback URLs per client, so one client can serve
+# all three (see ../README.md).
+#
+# * Values marked urn:k8s:secret:<name>:<key> are resolved by Traefik from the Secret in the
+#   namespace of THIS Middleware (kube-system), so nothing secret is stored in git. If the
+#   Secret or a key is missing the Middleware is considered invalid and Traefik does not
+#   serve the route at all - kubectl -n kube-system get secret k3s-oidc-client to check.
+# * groups comes from the Pocket ID user group membership (scope groups, ID token claim).
+#   The group name is the technical name shown as "name" in Pocket ID, not the friendly name.
+# * CheckOnEveryRequest re-evaluates the claim, so removing a user from the Pocket ID group
+#   takes effect once their ID token is refreshed instead of only at the next login.
+# * UnauthenticatedBehavior stays Auto: HTML requests get redirected to Pocket ID, while the
+#   dashboard's XHR calls to /traefik/api/* get a plain 401 that the SPA can handle instead
+#   of a cross-origin redirect it cannot follow.
+# * CallbackUri is absolute on purpose. In relative mode the plugin derives the callback host
+#   from the request, so a request through any other hostname would produce a redirect URI
+#   that is not registered in Pocket ID.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: traefik-dashboard-oidc
+  namespace: kube-system
+spec:
+  plugin:
+    traefik-oidc-auth:
+      Secret: "urn:k8s:secret:k3s-oidc-client:plugin-secret"
+      Provider:
+        Url: "https://pocketid.stephanme.de"
+        ClientId: "urn:k8s:secret:k3s-oidc-client:client_id"
+        ClientSecret: "urn:k8s:secret:k3s-oidc-client:client_secret"
+      Scopes: ["openid", "profile", "email", "groups"]
+      # must be registered as Callback URL of the Pocket ID client
+      CallbackUri: "https://k3s.stephanme.de/traefik/oidc/callback"
+      LogoutUri: "/traefik/logout"
+      # must be registered as Logout Callback URL in Pocket ID
+      PostLogoutRedirectUri: "https://stephanme.de/"
+      Authorization:
+        CheckOnEveryRequest: true
+        AssertClaims:
+          - Name: groups
+            AnyOf: ["admins"]
+---
+# 301 http:// -> https:// for the dashboard only (LAN clients that typed http)
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: traefik-dashboard-https-redirect
+  namespace: kube-system
+spec:
+  redirectScheme:
+    scheme: https
+    permanent: true
+---
+# Anything below k3s.stephanme.de that is not the Traefik dashboard is a mistake or an old
+# bookmark, so point it at the homepage instead of a 404 (same target as after logout).
+# permanent=false (302) on purpose: browsers cache a 301 for a long time, and this host may
+# get other paths later. Same regex style as ../pvcontrol/pvcontrol.yaml.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: k3s-host-redirect-home
+  namespace: kube-system
+spec:
+  redirectRegex:
+    regex: .*
+    replacement: https://stephanme.de/
+    permanent: false
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: traefik-dashboard-tls
+  namespace: kube-system
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - match: Host(`k3s.stephanme.de`) && PathPrefix(`/traefik`)
+      kind: Rule
+      priority: 30
+      middlewares:
+        - name: traefik-dashboard-oidc
+      services:
+        - name: api@internal
+          kind: TraefikService
+  tls:
+    secretName: kube-system-stephanme-de
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: traefik-dashboard-http-redirect
+  namespace: kube-system
+spec:
+  entryPoints:
+    - web
+  routes:
+    - match: Host(`k3s.stephanme.de`) && PathPrefix(`/traefik`)
+      kind: Rule
+      priority: 20
+      middlewares:
+        - name: traefik-dashboard-https-redirect
+      services:
+        - name: api@internal
+          kind: TraefikService
+---
+# k3s.stephanme.de without /traefik -> homepage
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: k3s-host-https-redirect-home
+  namespace: kube-system
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - match: Host(`k3s.stephanme.de`)
+      kind: Rule
+      priority: 10
+      middlewares:
+        - name: k3s-host-redirect-home
+      services:
+        - name: api@internal
+          kind: TraefikService
+  tls:
+    secretName: kube-system-stephanme-de
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: k3s-host-http-redirect-home
+  namespace: kube-system
+spec:
+  entryPoints:
+    - web
+  routes:
+    - match: Host(`k3s.stephanme.de`)
+      kind: Rule
+      priority: 10
+      middlewares:
+        - name: k3s-host-redirect-home
+      services:
+        - name: api@internal
+          kind: TraefikService

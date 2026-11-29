@@ -2,7 +2,8 @@
 
 Resources for the cluster infrastructure: MetalLB, Traefik, dnsmasq,
 node-feature-discovery, descheduler, [Headlamp](./headlamp/README.md) - and the OIDC
-client the kube-apiserver uses to accept **Pocket ID logins**.
+client the kube-apiserver uses to accept **Pocket ID logins**, which Headlamp and the
+[Traefik dashboard](#traefik-dashboard-pocket-id-sso) also log in with.
 
 `deploy.sh` applies the files in this directory first (Secret, Certificate, RBAC), then the
 sub-directory scripts. There is no `namespace.yaml` here (and none for `default/`): kube-system
@@ -60,7 +61,8 @@ affected.
 2. **OIDC Clients -> Add OIDC Client**, name `Kubernetes API (k3s)`:
    - confidential client (Headlamp sends a client secret),
    - callback URL, exactly: `https://headlamp.stephanme.de/oidc-callback`
-     (https only - Pocket ID runs with `ALLOW_INSECURE_CALLBACK_URLS=false`),
+     (https only - Pocket ID runs with `ALLOW_INSECURE_CALLBACK_URLS=false`), plus the
+     callback/logout URLs of the [Traefik dashboard](#traefik-dashboard-pocket-id-sso),
    - **Access tab: allow the group `admins` only**, so nobody else can even get a code,
    - copy client id + secret (shown once) into `secrets.yaml`
      (gitignored, copy `secrets.yaml.template`).
@@ -140,8 +142,115 @@ Rollback per node: delete the six `oidc-*` lines from `/etc/rancher/k3s/config.y
   `http://localhost/callback` even with insecure callbacks disabled, and a loopback URL
   without a port matches any port - then add a `kubelogin` `exec` user to the kubeconfig
   next to the existing certificate user.
-- **Traefik dashboard SSO**: add `traefik.stephanme.de` to the dnsNames of
-  `certificate.yaml` (one DNS-01 re-issue, the Secret stays the same) and protect it with a
-  client of its own (Traefik's own forward-auth/OAuth support, not this OIDC client).
 - A second OIDC client with a different audience would need `--oidc-client-id` to list both
   audiences, or a structured `--authentication-config`.
+
+## Traefik dashboard (Pocket ID SSO)
+
+Traefik is the k3s embedded chart, configured by
+[traefik/traefik-config.yaml](./traefik/traefik-config.yaml). Everything Traefik serves on
+the hostname `k3s.stephanme.de` - its own dashboard and the redirects of that host - is routed
+in [traefik/dashboard-ingress.yaml](./traefik/dashboard-ingress.yaml).
+
+| URL | Resource | Auth |
+| --- | --- | --- |
+| `https://k3s.stephanme.de/traefik/dashboard/` | `traefik-dashboard-tls` (entrypoint `websecure`) | Pocket ID SSO, only members of the user group `admins` |
+| `http://k3s.stephanme.de/traefik/...` | `traefik-dashboard-http-redirect` | 301 to the same URL on https |
+| `https://k3s.stephanme.de/<anything else>` | `k3s-host-https-redirect-home` | 302 to https://stephanme.de/ |
+| `http://k3s.stephanme.de/<anything else>` | `k3s-host-http-redirect-home` | 302 to https://stephanme.de/ |
+
+The host only belongs to Traefik itself, so everything that is not `/traefik` points at the
+homepage instead of answering 404 - including the root. The catch-alls are **302**, not 301:
+a permanent redirect gets cached by browsers for years and this host may carry other paths
+later. Route priorities (30 / 20 / 10) are set explicitly so the `/traefik` routes always win
+over the catch-all instead of relying on Traefik deriving priority from the rule length.
+
+The dashboard shows the full dynamic Traefik configuration, so it is *not* served over plain
+http any more: the chart route (`ingressRoute.dashboard`) is disabled because it had no
+`Host()` match and answered on every hostname of the `web` entrypoint. `http://k3s.fritz.box/traefik/dashboard/`
+is now a 404 and [../default/homepage/index.html](../default/homepage/index.html) links to the
+https URL instead.
+
+### How it works
+
+- `--api.basepath=/traefik` (see `traefik/traefik-config.yaml`) is what puts the UI at
+  `/traefik/dashboard/` and the API at `/traefik/api/`; the route serves the internal
+  `api@internal` service (`kind: TraefikService`) and must match the whole `/traefik` prefix,
+  because the OIDC callback `/traefik/oidc/callback` is handled by the middleware on that route.
+- Auth is the [`traefik-oidc-auth`](https://traefik-oidc-auth.sevensolutions.cc/) plugin
+  middleware `traefik-dashboard-oidc`, the same one that protects
+  [the Longhorn UI](../longhorn-system/README.md#pocket-id-https-route) - same plugin, same
+  `admins` group, same `CheckOnEveryRequest` behaviour. The Traefik dashboard UI has no login
+  or logout button of its own; sign out via `https://k3s.stephanme.de/traefik/logout`, which
+  lands on the homepage.
+- **Same Pocket ID client as Headlamp and the kube-apiserver** (`k3s-oidc-client`): Pocket ID
+  accepts several callback URLs per client, so the dashboard adds two URIs to the existing
+  *"Kubernetes API (k3s)"* client instead of getting its own client. Consequences:
+  - one-time edit of that client (below), no change to `oidc-client-id` on the nodes and no
+    node rollout;
+  - one audience for all three, which is exactly what the API server requires;
+  - rotating the client secret affects Headlamp, the dashboard *and* the API server flags at
+    the same time.
+- TLS comes from the shared `kube-system-stephanme-de` Certificate. `k3s.stephanme.de` needed
+  no DNS change (dnsmasq wildcard) but does mean one DNS-01 re-issue for the whole name set.
+
+### Pocket ID setup (one time, https://pocketid.stephanme.de)
+
+Edit the existing client *Administration -> OIDC Clients -> "Kubernetes API (k3s)"*:
+
+1. Add the Callback URL `https://k3s.stephanme.de/traefik/oidc/callback` - keep the Headlamp
+   one, both must be listed.
+2. Add the Logout Callback URL `https://stephanme.de/` (must match
+   `PostLogoutRedirectUri` byte for byte, see the
+   [traefik-oidc-auth Pocket ID guide](https://traefik-oidc-auth.sevensolutions.cc/docs/identity-providers/pocket-id)).
+   That is also where `/traefik/logout` sends the browser, and where the catch-all of this
+   host points - landing back on the dashboard URL instead works as well, but immediately
+   triggers the next login.
+3. The Access tab must still allow only the `admins` user group: belt and braces, a
+   non-member then never gets past Pocket ID instead of seeing the 403 page.
+4. Add a 32-character `plugin-secret` to `secrets.yaml`
+   (`openssl rand -base64 24 | cut -c1-32`). It only encrypts the plugin's own state cookie;
+   changing it signs everybody out.
+
+Then `./kube-system/deploy.sh` (applies `secrets.yaml` and `certificate.yaml` before
+`traefik/deploy.sh`). Expect one DNS-01 round (~5 min) for the certificate - which re-issues
+Headlamp's certificate too, same Secret - and a rolling restart of the Traefik DaemonSet
+because the `HelmChartConfig` changed.
+
+### Failure modes
+
+- **Missing Secret key**: Traefik resolves the `urn:k8s:secret:...` references from this
+  namespace; if `k3s-oidc-client` or one of its keys is missing the Middleware is invalid and
+  the dashboard route is not served at all (`kubectl -n kube-system get secret k3s-oidc-client`).
+- **Pocket ID or its certificate broken**: there is no unauthenticated copy of the dashboard,
+  by design. Break-glass is a *temporary* route on Traefik's internal `traefik` entrypoint
+  (8080 - no `hostPort`, not part of `svc/traefik`, so only reachable through `port-forward`
+  or pod IPs). A plain `kubectl port-forward ... 8080:8080` is not enough: Traefik v3 removed
+  `--api.insecure`, so 8080 only serves `/ping` until a router for `api@internal` exists.
+
+  ```bash
+  kubectl apply -f- <<'EOF'
+  apiVersion: traefik.io/v1alpha1
+  kind: IngressRoute
+  metadata: {name: traefik-dashboard-breakglass, namespace: kube-system}
+  spec:
+    entryPoints: [traefik]
+    routes:
+      - match: PathPrefix(`/traefik`)
+        kind: Rule
+        services:
+          - name: api@internal
+            kind: TraefikService
+  EOF
+  kubectl -n kube-system port-forward ds/traefik 8080:8080
+  # open http://localhost:8080/traefik/dashboard/ , then:
+  kubectl -n kube-system delete ingressroute traefik-dashboard-breakglass
+  ```
+
+- **Plugin download**: Traefik fetches the plugin from GitHub into an `emptyDir`
+  (`/plugins-storage`) on every pod start; a failed download leaves Traefik running but
+  without the OIDC routes (`abortOnPluginFailure` is false).
+- Rollback: set `ingressRoute.dashboard.enabled: true` again and delete
+  `traefik-dashboard-tls`, `traefik-dashboard-http-redirect`, `traefik-dashboard-oidc`,
+  `traefik-dashboard-https-redirect`. The extra dnsName and the extra Pocket ID URLs can stay,
+  neither affects Headlamp or the kubeconfig.

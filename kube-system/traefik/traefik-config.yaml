@@ -56,11 +56,12 @@ spec:
         expose:
           default: true
         protocol: TCP
+    # The chart route had no Host() match, so the dashboard was readable over plain http on
+    # every hostname. It is replaced by dashboard-ingress.yaml in this directory, which
+    # restricts the dashboard to https://k3s.stephanme.de behind Pocket ID (admins only).
     ingressRoute:
       dashboard:
-        enabled: true
-        entryPoints: ["web"]
-        matchRule: PathPrefix(`/traefik/dashboard`) || PathPrefix(`/traefik/api`)    
+        enabled: false
     globalArguments: #
       - --global.checknewversion=false
       - --global.sendanonymoususage=false
@@ -70,7 +71,8 @@ spec:
     # Yaegi middleware plugins. Traefik downloads them from GitHub into the emptyDir the
     # chart mounts at /plugins-storage, so every Traefik pod needs egress to github.com at
     # startup. abortOnPluginFailure stays false: a failed download only breaks the routes
-    # that use the plugin (today: https://longhorn.stephanme.de, see ../longhorn-system/README.md),
+    # that use the plugin (today: https://longhorn.stephanme.de and the Traefik dashboard on
+    # https://k3s.stephanme.de, see ../longhorn-system/README.md and dashboard-ingress.yaml),
     # Traefik itself still starts. The plugin name below is the key used in `Middleware`
     # resources (spec.plugin.<name>), so renaming it means renaming every usage.
     experimental:
