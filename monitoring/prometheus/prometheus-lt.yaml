@@ -57,7 +57,8 @@ spec:
         annotations:
           traefik.ingress.kubernetes.io/router.middlewares: prometheus-stripprefix@kubernetescrd
         hosts:
-          - k3s.fritz.box
+          - monitoring.stephanme.de
+          - monitoring.fritz.box
         paths:
           - /prometheus-lt
         pathType: Prefix
@@ -67,7 +68,8 @@ spec:
         evaluationInterval: 15m
         retention: 100y
         enableAdminAPI: true
-        externalUrl: "http://k3s.fritz.box/prometheus-lt/"
+        # canonical URL of the UIs, see ingress.yaml (also served on monitoring.fritz.box)
+        externalUrl: "https://monitoring.stephanme.de/prometheus-lt/"
 
         query:
           lookbackDelta: 30m

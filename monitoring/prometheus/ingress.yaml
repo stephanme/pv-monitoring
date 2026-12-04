@@ -1,5 +1,10 @@
 # https://doc.traefik.io/traefik/v2.0/routing/providers/kubernetes-crd/
+#
+# Routes of the four monitoring UIs, on both hostnames. The certificate and the generic
+# redirects of those hostnames (https, monitoring.fritz.box root, old k3s.fritz.box URLs) are
+# in ../ingress.yaml, see ../README.md for the whole URL table.
 ---
+# plain http LAN routes (Host(`monitoring.fritz.box`), never redirected)
 apiVersion: traefik.io/v1alpha1
 kind: IngressRoute
 metadata:
@@ -9,7 +14,7 @@ spec:
     - web
   routes:
   - kind: Rule
-    match: PathPrefix(`/grafana`)
+    match: Host(`monitoring.fritz.box`) && PathPrefix(`/grafana`)
     middlewares:
     - name: prometheus-compress
     services:
@@ -25,7 +30,7 @@ spec:
     - web
   routes:
   - kind: Rule
-    match: Path(`/prometheus`) || (PathPrefix(`/prometheus/`) && !PathPrefix(`/prometheus/api/v1/admin`))
+    match: Host(`monitoring.fritz.box`) && (Path(`/prometheus`) || (PathPrefix(`/prometheus/`) && !PathPrefix(`/prometheus/api/v1/admin`)))
     middlewares:
     - name: prometheus-stripprefix
     - name: prometheus-compress
@@ -42,7 +47,7 @@ spec:
     - web
   routes:
   - kind: Rule
-    match: PathPrefix(`/alertmanager`)
+    match: Host(`monitoring.fritz.box`) && PathPrefix(`/alertmanager`)
     middlewares:
     - name: prometheus-compress
     services:
@@ -58,13 +63,89 @@ spec:
     - web
   routes:
   - kind: Rule
-    match: Path(`/prometheus-lt`) || (PathPrefix(`/prometheus-lt/`) && ! PathPrefix(`/prometheus-lt/api/v1/admin`))
+    match: Host(`monitoring.fritz.box`) && (Path(`/prometheus-lt`) || (PathPrefix(`/prometheus-lt/`) && ! PathPrefix(`/prometheus-lt/api/v1/admin`)))
     middlewares:
     - name: prometheus-stripprefix
     - name: prometheus-compress
     services:
     - name: prometheus-lt-kube-prometh-prometheus
       port: 9090
+---
+# https routes. Prometheus admin API stays excluded on this host too - it is enabled
+# (enableAdminAPI) and must never be reachable through a route.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: prometheus-grafana-tls
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - match: Host(`monitoring.stephanme.de`) && PathPrefix(`/grafana`)
+      kind: Rule
+      middlewares:
+        - name: prometheus-compress
+      services:
+        - name: prometheus-grafana
+          port: 80
+  tls:
+    secretName: monitoring-stephanme-de
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: prometheus-kube-prometheus-prometheus-tls
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - match: Host(`monitoring.stephanme.de`) && (Path(`/prometheus`) || (PathPrefix(`/prometheus/`) && !PathPrefix(`/prometheus/api/v1/admin`)))
+      kind: Rule
+      middlewares:
+        - name: prometheus-stripprefix
+        - name: prometheus-compress
+      services:
+        - name: prometheus-kube-prometheus-prometheus
+          port: 9090
+  tls:
+    secretName: monitoring-stephanme-de
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: kube-prometheus-stack-alertmanager-tls
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - match: Host(`monitoring.stephanme.de`) && PathPrefix(`/alertmanager`)
+      kind: Rule
+      middlewares:
+        - name: prometheus-compress
+      services:
+        - name: prometheus-kube-prometheus-alertmanager
+          port: 9093
+  tls:
+    secretName: monitoring-stephanme-de
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: prometheus-lt-kube-prometh-prometheus-tls
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - match: Host(`monitoring.stephanme.de`) && (Path(`/prometheus-lt`) || (PathPrefix(`/prometheus-lt/`) && ! PathPrefix(`/prometheus-lt/api/v1/admin`)))
+      kind: Rule
+      middlewares:
+        - name: prometheus-stripprefix
+        - name: prometheus-compress
+      services:
+        - name: prometheus-lt-kube-prometh-prometheus
+          port: 9090
+  tls:
+    secretName: monitoring-stephanme-de
 ---
 apiVersion: traefik.io/v1alpha1
 kind: Middleware

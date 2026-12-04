@@ -220,7 +220,8 @@ spec:
         alertmanagerConfiguration:
           name: kube-prometheus-stack-alertmanagerconfig
 
-        externalUrl: "http://k3s.fritz.box/alertmanager/"
+        # canonical URL of the UIs, see ingress.yaml (also served on monitoring.fritz.box)
+        externalUrl: "https://monitoring.stephanme.de/alertmanager/"
         routePrefix: /alertmanager
         #    replicas: 3
         #    podAntiAffinity: "soft"
@@ -247,14 +248,16 @@ spec:
         annotations:
           traefik.ingress.kubernetes.io/router.middlewares: prometheus-stripprefix@kubernetescrd
         hosts:
-          - k3s.fritz.box
+          - monitoring.stephanme.de
+          - monitoring.fritz.box
         paths:
           - /prometheus
         pathType: Prefix
 
       prometheusSpec:
         retention: 7d
-        externalUrl: "http://k3s.fritz.box/prometheus/"
+        # canonical URL of the UIs, see ingress.yaml (also served on monitoring.fritz.box)
+        externalUrl: "https://monitoring.stephanme.de/prometheus/"
         enableAdminAPI: true
 
         #    replicas: 2
@@ -365,8 +368,10 @@ spec:
         - flant-statusmap-panel
       grafana.ini:
         server:
-          domain: k3s.fritz.box
-          root_url: "%(protocol)s://%(domain)s/grafana"
+          # canonical URL of the UIs, see ingress.yaml (also served on monitoring.fritz.box,
+          # absolute links from Grafana always point at the https name)
+          domain: monitoring.stephanme.de
+          root_url: "https://%(domain)s/grafana"
           serve_from_sub_path: true
         auth.anonymous:
           enabled: true
@@ -375,7 +380,8 @@ spec:
       ingress:
         enabled: false
         hosts:
-          - k3s.fritz.box
+          - monitoring.stephanme.de
+          - monitoring.fritz.box
         path: /grafana
 
       additionalDataSources:

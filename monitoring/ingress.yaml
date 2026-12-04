@@ -1,0 +1,144 @@
+# Namespace-wide plumbing for the monitoring UIs: the TLS certificate and the redirects that
+# belong to the hostnames rather than to one app. The routes of Grafana, Prometheus,
+# prometheus-lt and Alertmanager themselves are in prometheus/ingress.yaml.
+#
+# | URL                                  | behaviour                                          |
+# | ------------------------------------ | -------------------------------------------------- |
+# | https://monitoring.stephanme.de/...  | served, canonical name (used by externalUrl etc.) |
+# | http://monitoring.stephanme.de/...   | 301 to https                                       |
+# | http://monitoring.fritz.box/...      | served, plain http for LAN clients                 |
+# | http://k3s.fritz.box/...             | 301 to https://monitoring.stephanme.de (old links) |
+#
+---
+# Let's Encrypt cert via netcup DNS-01 (see ../cert-manager-system/README.md).
+# monitoring.stephanme.de needs no DNS change: dnsmasq serves address=/stephanme.de/<traefik VIP>
+# for every subdomain. Start a brand new certificate against letsencrypt-staging first if you
+# want to debug the challenge without burning production rate limits, then switch to prod.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: monitoring-stephanme-de
+  namespace: monitoring
+spec:
+  secretName: monitoring-stephanme-de
+  issuerRef:
+    name: letsencrypt-prod
+    kind: ClusterIssuer
+  dnsNames:
+    - monitoring.stephanme.de
+---
+# 301 redirect http:// -> https for the stephanme.de name (LAN clients)
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: monitoring-https-redirect
+  namespace: monitoring
+spec:
+  redirectScheme:
+    scheme: https
+    permanent: true
+---
+# 301 from the old http://k3s.fritz.box/<path> URLs to the https URL with the same path
+# (query string included, Traefik matches scheme://host + request-URI). Without these routes
+# the paths would fall through on that host and end in a Traefik 404.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: monitoring-k3s-redirect
+  namespace: monitoring
+spec:
+  redirectRegex:
+    regex: ^https?://k3s\.fritz\.box/(prometheus-lt|prometheus|grafana|alertmanager)(/.*)?$
+    replacement: https://monitoring.stephanme.de/${1}${2}
+    permanent: true
+---
+# neither hostname has an index page of its own, point / at Grafana
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: monitoring-root-redirect
+  namespace: monitoring
+spec:
+  redirectRegex:
+    regex: ^https?://monitoring\.(stephanme\.de|fritz\.box)/$
+    replacement: https://monitoring.stephanme.de/grafana/
+    permanent: true
+---
+# http://monitoring.stephanme.de/... -> https (same pattern as headlamp/longhorn)
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: monitoring-http-redirect
+  namespace: monitoring
+spec:
+  entryPoints:
+    - web
+  routes:
+    - match: Host(`monitoring.stephanme.de`)
+      kind: Rule
+      middlewares:
+        - name: monitoring-https-redirect
+      services:
+        # never reached, a redirect middleware short-circuits the route
+        - name: prometheus-grafana
+          namespace: monitoring
+          port: 80
+---
+# old http://k3s.fritz.box/<path> URLs
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: monitoring-k3s-http-redirect
+  namespace: monitoring
+spec:
+  entryPoints:
+    - web
+  routes:
+    - match: Host(`k3s.fritz.box`) && (PathPrefix(`/grafana`) || PathPrefix(`/alertmanager`) || Path(`/prometheus`) || PathPrefix(`/prometheus/`) || Path(`/prometheus-lt`) || PathPrefix(`/prometheus-lt/`))
+      kind: Rule
+      middlewares:
+        - name: monitoring-k3s-redirect
+      services:
+        # never reached, a redirect middleware short-circuits the route
+        - name: prometheus-grafana
+          namespace: monitoring
+          port: 80
+---
+# http(s)://<hostname>/ -> Grafana
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: monitoring-root
+  namespace: monitoring
+spec:
+  entryPoints:
+    - web
+  routes:
+    - match: Host(`monitoring.fritz.box`) && Path(`/`)
+      kind: Rule
+      middlewares:
+        - name: monitoring-root-redirect
+      services:
+        - name: prometheus-grafana
+          namespace: monitoring
+          port: 80
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: monitoring-root-tls
+  namespace: monitoring
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - match: Host(`monitoring.stephanme.de`) && Path(`/`)
+      kind: Rule
+      middlewares:
+        - name: monitoring-root-redirect
+      services:
+        - name: prometheus-grafana
+          namespace: monitoring
+          port: 80
+  tls:
+    secretName: monitoring-stephanme-de
