@@ -5,7 +5,7 @@ namespace: homeassistant
 
 images:
 - name: koenkk/zigbee2mqtt
-  newTag: "2.14.3"
+  newTag: "2.14.4"
 
 # ckware/ti-cc-tool (zigbee firmware job) is intentionally not listed: it is
 # deployed untagged (:latest) and is not meant to be pinned
