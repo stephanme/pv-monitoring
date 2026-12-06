@@ -41,7 +41,7 @@ had; only the hostnames changed.
 
 | URL | route | auth |
 | --- | --- | --- |
-| `https://monitoring.stephanme.de/grafana` | `prometheus-grafana-tls` | Grafana login (anonymous Viewer) |
+| `https://monitoring.stephanme.de/grafana` | `prometheus-grafana-tls` | Pocket ID SSO + local admin, anonymous Viewer |
 | `https://monitoring.stephanme.de/prometheus` | `prometheus-kube-prometheus-prometheus-tls` | none |
 | `https://monitoring.stephanme.de/prometheus-lt` | `prometheus-lt-kube-prometh-prometheus-tls` | none |
 | `https://monitoring.stephanme.de/alertmanager` | `kube-prometheus-stack-alertmanager-tls` | none |
@@ -50,10 +50,10 @@ had; only the hostnames changed.
 | `http://k3s.fritz.box/<old paths>` | `monitoring-k3s-http-redirect` | 301 to the same path on https |
 | `<any of the hosts>/` | `monitoring-root`, `monitoring-root-tls` | 301 to `/grafana/` |
 
-The apps themselves have no login (Grafana has one, anonymous Viewer is enabled), and nothing
-here is reachable from outside the LAN: `*.stephanme.de` has no public A records (DNS-01 only,
-see [../cert-manager-system/README.md](../cert-manager-system/README.md)) and is resolved inside
-the LAN by dnsmasq.
+The apps themselves have no login (Grafana has one: Pocket ID SSO, a local break-glass admin and
+anonymous Viewer), and nothing here is reachable from outside the LAN: `*.stephanme.de` has no
+public A records (DNS-01 only, see [../cert-manager-system/README.md](../cert-manager-system/README.md))
+and is resolved inside the LAN by dnsmasq.
 
 - Canonical URL of the UIs is `https://monitoring.stephanme.de`: that is what the
   `externalUrl` / `root_url` settings of Prometheus, Alertmanager and Grafana say, so links
@@ -70,3 +70,51 @@ the LAN by dnsmasq.
   snapshot in [prometheus/backup.yaml](./prometheus/backup.yaml)), so the routes keep
   `/prometheus*/api/v1/admin` out of every routed path - do not remove those `!PathPrefix()`
   conditions when editing the routes.
+
+## Grafana login
+
+Everything is configured in git, in the `grafana:` section of
+[prometheus/prometheus.yaml](./prometheus/prometheus.yaml), following
+[the Pocket ID client example](https://pocket-id.org/docs/client-examples/grafana). Three ways in,
+plus the one-time Pocket ID client below:
+
+| way | who | what they get |
+| --- | --- | --- |
+| Pocket ID button | anybody Pocket ID lets sign in (Access tab of the client) | members of the Pocket ID group `admins` become Grafana **server admins**, everyone else is `Viewer` |
+| username + password | the local admin from Secret `kube-prometheus-stack` | break-glass, works with Pocket ID down (basic auth stays enabled) |
+| nobody (anonymous) | any visitor | `Viewer`, unchanged from before SSO - `auto_login` stays `false` so the login page is never skipped |
+
+### Pocket ID (one time, https://pocketid.stephanme.de)
+
+1. **OIDC Clients -> Add OIDC Client**, name `Grafana`, confidential client.
+2. Callback URL `https://monitoring.stephanme.de/grafana/login/generic_oauth` - it is `root_url`
+   + `/login/generic_oauth`, so it does not change when the hostname or the sub-path changes.
+   `ALLOW_INSECURE_CALLBACK_URLS` is `false` in Pocket ID, so it has to be the https URL; there is
+   no logout callback configured (Grafana has no logout redirect set).
+3. **Access tab**: choose who may sign in (All Users, or the groups you use). No extra Grafana
+   group is needed - only the existing `admins` group is special.
+4. Put client ID and secret into `prometheus/secrets.yaml` as Secret `grafana-oidc` (template:
+   [prometheus/secrets.yaml.template](./prometheus/secrets.yaml.template)), then `./monitoring/deploy.sh`.
+
+### Notes and failure modes
+
+- **Configure SSO in git, not in the UI.** Grafana stores Generic OAuth settings in its database as
+  soon as someone saves *Administration -> Authentication -> Generic OAuth*, and the stored values
+  then win over `grafana.ini`. If the UI was used, click **Reset** there to hand control back to the
+  manifests.
+- **The Secret is not watched**: after rotating the client secret, restart Grafana
+  (`kubectl -n monitoring rollout restart deploy/prometheus-grafana`). `deploy.sh` applies
+  `secrets.yaml` before the HelmChart for the same reason on a fresh cluster.
+- **Missing or empty `grafana-oidc`**: the `envFromSecrets` entry is `optional`, so Grafana still
+  starts and anonymous + local admin access keep working; only the Pocket ID login is broken (Grafana
+  logs a variable-expansion error and `Administration -> Authentication -> Generic OAuth` shows an
+  empty client ID).
+- **Roles are read at login**: leaving the `admins` group in Pocket ID takes effect on the next
+  Grafana login, not during a running session. Logging out of Grafana does not log the browser out
+  of Pocket ID.
+- **Signing in from `http://monitoring.fritz.box/grafana` works** but lands on
+  `https://monitoring.stephanme.de` afterwards, because the `redirect_uri` is always the canonical
+  `root_url`. Plain http stays usable for anonymous read access.
+- `oauth_allow_insecure_email_lookup` is on so an account that already exists with the same e-mail
+  (created before SSO, e-mail never verified in Grafana) is reused instead of refusing the login.
+  The local break-glass admin has no e-mail set and therefore stays a separate account.

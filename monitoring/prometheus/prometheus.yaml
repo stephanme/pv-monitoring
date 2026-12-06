@@ -358,10 +358,20 @@ spec:
               #     source: grid
 
     grafana:
+      # break-glass local admin (Secret kube-prometheus-stack). Basic auth stays enabled, so this
+      # login keeps working when Pocket ID is down or the grafana-oidc Secret is missing.
       admin:
         existingSecret: kube-prometheus-stack
         userKey: grafana-admin-user
         passwordKey: grafana-admin-password
+
+      # OIDC client id/secret of the Pocket ID client, as plain env vars (NOT GF_*, so Grafana does
+      # not interpret them as settings) that grafana.ini below picks up with $__env{}. Gitignored
+      # Secret grafana-oidc, see secrets.yaml.template; optional: true so that a missing Secret
+      # leaves SSO unusable but does not stop the pod (anonymous Viewer keeps working).
+      envFromSecrets:
+        - name: grafana-oidc
+          optional: true
 
       plugins:
         - grafana-piechart-panel
@@ -377,6 +387,42 @@ spec:
           enabled: true
           org_name: Main Org.
           org_role: Viewer
+        auth:
+          # Pocket ID is the only source of identities here and never marks a Grafana e-mail as
+          # verified, so an account that already exists with that address must be reusable on SSO
+          # login instead of failing with "Sign up is disabled".
+          oauth_allow_insecure_email_lookup: true
+        auth.generic_oauth:
+          # https://pocket-id.org/docs/client-examples/grafana - endpoints and client id/secret
+          # come from the Pocket ID client; configure SSO here in git, never in the Grafana UI
+          # (Administration -> Authentication stores values in the database and they then override
+          # this file; use "Reset" there to hand control back to the manifests).
+          enabled: true
+          name: Pocket ID
+          auth_url: https://pocketid.stephanme.de/authorize
+          token_url: https://pocketid.stephanme.de/api/oidc/token
+          # Grafana evaluates role_attribute_path on the ID token first and falls back to this
+          # endpoint, so the groups keep working if Pocket ID ever omits them from the ID token.
+          api_url: https://pocketid.stephanme.de/api/oidc/userinfo
+          client_id: $__env{GRAFANA_OAUTH_CLIENT_ID}
+          client_secret: $__env{GRAFANA_OAUTH_CLIENT_SECRET}
+          scopes: openid profile email groups
+          # who may sign in at all is decided by Pocket ID (Access tab of the client); members of
+          # the Pocket ID group "admins" get the same rights as the local admin above, everybody
+          # else signs in read-only like an anonymous visitor. No other groups are needed.
+          role_attribute_path: "contains(groups[*], 'admins') && 'GrafanaAdmin' || 'Viewer'"
+          # without this, 'GrafanaAdmin' above would only be the role inside Main Org.
+          allow_assign_grafana_admin: true
+          # re-read the role from Pocket ID on every login (do not enable "Skip organization role
+          # sync", the Pocket ID docs mention it only for the setup without group mapping)
+          skip_org_role_sync: false
+          # accounts are created on first sign-in
+          allow_sign_up: true
+          # false on purpose: visitors without a Pocket ID account must still get the login page
+          # with anonymous read access (auth.anonymous above), not a redirect to Pocket ID.
+          # The redirect_uri is always the canonical https root_url, so signing in from
+          # http://monitoring.fritz.box/grafana lands on monitoring.stephanme.de afterwards.
+          auto_login: false
       ingress:
         enabled: false
         hosts:
