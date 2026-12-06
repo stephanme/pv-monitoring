@@ -9,7 +9,15 @@ discovery (`homeassistant.enabled: true` in the ConfigMap).
   `privileged: true` and `strategy: Recreate` because it owns the radio
 - data on a Longhorn PVC, configuration and MQTT credentials from the ConfigMap and the
   `zigbee2mqtt-secrets` Secret (gitignored, template:
-  [../secrets.yaml.template](../secrets.yaml.template))
+  [../secrets.yaml.template](../secrets.yaml.template)); the ConfigMap is mounted as a file, so a
+  change needs a pod restart (`kubectl -n homeassistant rollout restart deploy/zigbee2mqtt`)
+- device state is published **retained** (`device_options` in the ConfigMap: `retain: true`,
+  `retention: 7200`), so mosquitto keeps the last payload of every device and expires it two hours
+  after the last publish; a restarting consumer (Home Assistant,
+  [../mqtt-exporter](../mqtt-exporter)) therefore has current values on subscribe. `device_options`
+  covers all devices including later pairings; one device opts out with
+  `retain: false` in `/data/devices.yaml`. A retained payload can be up to two hours old - the
+  retained `zigbee2mqtt/<device>/availability` topic says whether the device is alive
 - the coordinator firmware is flashed by the suspended job in
   [zigbee-firmware.yaml](./zigbee-firmware.yaml)
 - deployed with kustomize: `./homeassistant/zigbee2mqtt/deploy.sh` (`kubectl apply -k`, tag pinned

@@ -118,6 +118,19 @@ data:
       password: '!secrets.yaml mqttpassword'
       version: 5
       include_device_information: true
+    # Retain the last state of every device in mosquitto. device_options is the
+    # "applied to all devices" form of the per-device settings (model/device.js:
+    # {...device_options, ...perDevice}), so a single device can still override it
+    # in /data/devices.yaml. The two keys belong together: retain is what makes
+    # mosquitto keep a copy at all, retention (MQTT 5 Message Expiry, needs
+    # mqtt.version: 5 above) is how long it keeps it. Effect: a restarting consumer
+    # (mqtt-exporter, Home Assistant) gets the last known values immediately
+    # instead of waiting for the next report, and a device that died stops feeding
+    # new subscribers after 2 h instead of forever. See also
+    # homeassistant/mqtt-exporter/README.md.
+    device_options:
+      retain: true
+      retention: 7200
     # Zigbee Adapter path
     serial:
       adapter: zstack
