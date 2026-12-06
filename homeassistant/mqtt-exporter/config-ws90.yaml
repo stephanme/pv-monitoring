@@ -1,0 +1,132 @@
+mqtt:
+  # The MQTT broker to connect to, credentials go via env vars
+  server: tcp://mosquitto.homeassistant.svc.cluster.local:1883
+  client_id: ws90-exporter
+  # the ecowitt/ws90 weather station zigbee2mqtt publishes as (friendly name in ../../zigbee2mqtt)
+  # exact topic on purpose: zigbee2mqtt retains the state, so the exporter has data immediately
+  # after a restart instead of waiting for the next report. Change to zigbee2mqtt/+ plus a
+  # sensor_name_filter per metric if a second station should be added.
+  topic_path: zigbee2mqtt/ecowitt_ws90
+  # The MQTT QoS level
+  qos: 0
+cache:
+  # Timeout. Each received metric will be presented for this time if no update is send via MQTT.
+  # Set the timeout to -1 to disable the deletion of metrics from the cache. The exporter presents the
+  # ingest timestamp to prometheus.
+  # -1 keeps the last value visible when the station stops reporting - staleness is alerted on via
+  # z2m_online / received_messages instead (see prometheus-rules.yaml).
+  timeout: -1
+# This is a list of valid metrics. Only metrics listed here will be exported.
+# Units are the ones zigbee2mqtt publishes for the Shelly WS90 (see ../README.md), the prom names
+# carry the unit. linkquality is left to config-zigbee2mqtt.yaml (z2m_linkquality), the nested
+# "device" object of the payload is ignored on purpose.
+metrics:
+  # measured values
+  - prom_name: ws90_temperature_celsius
+    mqtt_name: temperature
+    type: gauge
+    omit_timestamp: true
+  - prom_name: ws90_humidity_percent
+    mqtt_name: humidity
+    type: gauge
+    omit_timestamp: true
+  - prom_name: ws90_pressure_hpa
+    mqtt_name: pressure
+    type: gauge
+    omit_timestamp: true
+  - prom_name: ws90_illuminance_lux
+    mqtt_name: illuminance
+    type: gauge
+    omit_timestamp: true
+  - prom_name: ws90_uv_index
+    mqtt_name: uv_index
+    type: gauge
+    omit_timestamp: true
+  - prom_name: ws90_wind_speed_meters_per_second
+    mqtt_name: wind_speed
+    type: gauge
+    omit_timestamp: true
+  - prom_name: ws90_gust_speed_meters_per_second
+    mqtt_name: gust_speed
+    type: gauge
+    omit_timestamp: true
+  - prom_name: ws90_wind_direction_degrees
+    mqtt_name: wind_direction
+    type: gauge
+    omit_timestamp: true
+  - prom_name: ws90_precipitation_millimeters
+    mqtt_name: precipitation
+    type: gauge
+    omit_timestamp: true
+  - prom_name: ws90_rain_rate_millimeters_per_hour
+    mqtt_name: rain_rate
+    type: gauge
+    omit_timestamp: true
+  # zigbee2mqtt publishes a JSON boolean, mqtt2prometheus maps true/false to 1/0 by itself
+  - prom_name: ws90_rain_status
+    mqtt_name: rain_status
+    type: gauge
+    omit_timestamp: true
+  # values the station calculates itself
+  - prom_name: ws90_apparent_temperature_celsius
+    mqtt_name: apparent_temperature
+    type: gauge
+    omit_timestamp: true
+  - prom_name: ws90_dew_point_celsius
+    mqtt_name: dew_point
+    type: gauge
+    omit_timestamp: true
+  - prom_name: ws90_wind_chill_celsius
+    mqtt_name: wind_chill
+    type: gauge
+    omit_timestamp: true
+  - prom_name: ws90_humidex_celsius
+    mqtt_name: humidex
+    type: gauge
+    omit_timestamp: true
+  - prom_name: ws90_heat_stress_percent
+    mqtt_name: heat_stress
+    type: gauge
+    omit_timestamp: true
+  - prom_name: ws90_pressure_trend_hpa_per_hour
+    mqtt_name: pressure_trend
+    type: gauge
+    omit_timestamp: true
+  # power
+  - prom_name: ws90_battery_percent
+    mqtt_name: battery
+    type: gauge
+    omit_timestamp: true
+  # exposed by the device definition but missing from older firmware payloads - absent means absent,
+  # mqtt2prometheus does not complain about metrics that are not published
+  - prom_name: ws90_battery_voltage_millivolts
+    mqtt_name: voltage
+    type: gauge
+    omit_timestamp: true
+  - prom_name: ws90_capacitor_voltage_volts
+    mqtt_name: capacitor_voltage
+    type: gauge
+    omit_timestamp: true
+  # text -> number, mqtt2prometheus v0.1.7 cannot turn a string value into a label
+  # (dynamic_labels came later). 0 = unknown, i.e. a condition string not in the map yet;
+  # watch `mosquitto_sub -v -t zigbee2mqtt/ecowitt_ws90 | grep -o '"weather_condition":"[^"]*"'`
+  # over a year and extend the map.
+  - prom_name: ws90_weather_condition
+    mqtt_name: weather_condition
+    type: gauge
+    omit_timestamp: true
+    string_value_mapping:
+      map:
+        clear: 1
+        sunny: 1
+        partly cloudy: 2
+        cloudy: 3
+        overcast: 3
+        fog: 4
+        mist: 4
+        rainy: 5
+        drizzle: 5
+        hail: 6
+        snowy: 7
+        thunderstorm: 8
+      error_value: 0

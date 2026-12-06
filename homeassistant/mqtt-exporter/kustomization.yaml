@@ -23,6 +23,9 @@ configMapGenerator:
       - config-zigbee2mqtt-availability.yaml
       - config-shellygen4.yaml
       - config-shellypm2gen4.yaml
+      - config-ws90.yaml
 
 resources:
 - deployment.yaml
+- prometheus-rules.yaml
+- ws90-grafana.yaml

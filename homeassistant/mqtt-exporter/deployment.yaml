@@ -99,6 +99,16 @@ spec:
             - /config/config-shellypm2gen4.yaml
           ports:
             - containerPort: 9647
+        - <<: *mqtt-container
+          name: ws90-exporter
+          command:
+            - /mqtt2prometheus
+            - -listen-port
+            - "9648"
+            - -config
+            - /config/config-ws90.yaml
+          ports:
+            - containerPort: 9648
       volumes:
         - name: config
           configMap:
@@ -133,14 +143,6 @@ spec:
       protocol: TCP
       port: 9645
       targetPort: 9645
-    - name: shelly-metrics
-      protocol: TCP
-      port: 9642
-      targetPort: 9642
-    - name: shelly25-metrics
-      protocol: TCP
-      port: 9643
-      targetPort: 9643
     - name: shellygen4-metrics
       protocol: TCP
       port: 9646
@@ -149,6 +151,10 @@ spec:
       protocol: TCP
       port: 9647
       targetPort: 9647
+    - name: ws90-metrics
+      protocol: TCP
+      port: 9648
+      targetPort: 9648
 ---
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
@@ -283,6 +289,24 @@ spec:
             - __name__
             - pod
           regex: "shelly_\\w*;.*"
+          action: replace
+          replacement: ""
+          targetLabel: pod
+    - path: /metrics
+      port: ws90-metrics
+      # drop instance and pod from ws90 metrics
+      metricRelabelings:
+        - sourceLabels:
+            - __name__
+            - instance
+          regex: "ws90_\\w*;.*"
+          action: replace
+          replacement: ""
+          targetLabel: instance
+        - sourceLabels:
+            - __name__
+            - pod
+          regex: "ws90_\\w*;.*"
           action: replace
           replacement: ""
           targetLabel: pod

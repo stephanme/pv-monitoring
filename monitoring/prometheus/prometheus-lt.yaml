@@ -119,13 +119,19 @@ spec:
           honorLabels: true
           params:
             'match[]':
-              - 'node_exporter_build_info{job="node-exporter"}'
-              - 'node_cpu_seconds_total{job="node-exporter"}'
-              - 'node_load15{job="node-exporter"}'
-              - 'node_memory_MemTotal_bytes{job="node-exporter"}'
-              - 'instance:node_memory_MemAvailable_bytes:avg15m{job="node-exporter"}'
-              - 'node_filesystem_avail_bytes{job="node-exporter",fstype="ext4"}'
-              - 'node_filesystem_size_bytes{job="node-exporter",fstype="ext4"}'
+              # node-exporter series of pc02 are excluded: pc02 is a temporary k3s agent node, not
+              # a permanent part of the cluster, and its 32 CPUs alone would contribute 256 of the
+              # 462 federated series (262 series with filesystem and build info). Keeping it out
+              # means the long term series do not change when the node is removed.
+              # If pc02 ever gets a different address, update the exclusion; once the node is gone
+              # for good, the instance!="192.168.178.13:9100" matchers can be dropped again.
+              - 'node_exporter_build_info{job="node-exporter",instance!="192.168.178.13:9100"}'
+              - 'node_cpu_seconds_total{job="node-exporter",instance!="192.168.178.13:9100"}'
+              - 'node_load15{job="node-exporter",instance!="192.168.178.13:9100"}'
+              - 'node_memory_MemTotal_bytes{job="node-exporter",instance!="192.168.178.13:9100"}'
+              - 'instance:node_memory_MemAvailable_bytes:avg15m{job="node-exporter",instance!="192.168.178.13:9100"}'
+              - 'node_filesystem_avail_bytes{job="node-exporter",fstype="ext4",instance!="192.168.178.13:9100"}'
+              - 'node_filesystem_size_bytes{job="node-exporter",fstype="ext4",instance!="192.168.178.13:9100"}'
               - 'energy_rate_kwh_cents'
               - 'kpc_home_power_consumption_wh_total'
               - 'kpc_home_power_consumption_total_wh_total'
@@ -154,6 +160,12 @@ spec:
               - 'z2m_temperature_celsius'
               - 'z2m_humidity_percent'
               - 'fritzbox_temperature'
+              # weather station: all ws90_* series (config-ws90.yaml). The station publishes every
+              # few seconds and the LT scrape is 15m, so these are single samples out of a day of
+              # reports - fine for climate comparisons of temperature, humidity, pressure and the
+              # daily minimum/maximum, but short gusts and rain bursts between two scrapes are not
+              # represented here; use the 7d instance for anything that needs the fine grain.
+              - '{__name__=~"ws90_.+"}'
 
     additionalPrometheusRulesMap:
       prometheus-lt.rules:
@@ -167,17 +179,19 @@ spec:
             expr: 1 - avg without(cpu, mode) (rate(node_cpu_seconds_total{job="node-exporter",mode="idle"}[30m]))
           - record: instance:node_load15_per_cpu:ratio
             expr: (node_load15{job="node-exporter"} / instance:node_num_cpu:sum{job="node-exporter"})
-        # alert when scraping results in too few samples, adapt threshold when adding metrics
+        # Alert when the federation scrape returns too few samples, i.e. std prometheus answers but
+        # the match[] list above silently stopped matching.
+        # Fire if e.g. a zigbee sensor stops reporting, a node goes down or any energy metric stops being collected.
         - name: scrape.rules
           rules:
           - alert: ScrapeError
-            expr: scrape_samples_scraped{service="prometheus-kube-prometheus-prometheus"} < 200
+            expr: scrape_samples_scraped{service="prometheus-kube-prometheus-prometheus"} < 221
             for: 30m
             labels:
               severity: critical
             annotations:
               summary: Scraping service {{$labels.service}} failed.
-              description: Scraping service {{$labels.service}} resulted in {{$value}} samples.
+              description: Scraping service {{$labels.service}} resulted in {{$value}} samples, expected around 221. Node, zigbee sensor or energy metrics might have stopped reporting.
 
 
     # disable operator, alert manager, grafana

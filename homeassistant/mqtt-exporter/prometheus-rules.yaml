@@ -1,0 +1,58 @@
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: mqtt-exporter
+  namespace: homeassistant
+spec:
+  groups:
+    # Alerts for the weather station in config-ws90.yaml
+    - name: ws90.rules
+      rules:
+        # The station sleeps between reports but still publishes every few seconds while it is
+        # reachable, so a longer silence really means "the sensor is gone": flat battery, out of
+        # range, or zigbee2mqtt stuck. The station is a battery powered end device, so give the
+        # zigbee coordinator time to notice before paging.
+        - alert: WS90Offline
+          expr: z2m_online{sensor="ecowitt_ws90"} == 0
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: "Weather station ecowitt_ws90 is offline"
+            description: "zigbee2mqtt reports the WS90 weather station as offline for more than 1 hour. Check battery and range; the last known values stay in Prometheus (cache timeout -1) and must not be trusted while this alert fires."
+        # Belt and braces: the availability topic can lag for sleepy devices, the exporter's own
+        # per topic message counter cannot. Scoped to container="ws90-exporter" on purpose - the
+        # generic zigbee2mqtt container (topic zigbee2mqtt/+) counts the same messages and would
+        # keep this alert green while the ws90 exporter itself is broken. The
+        # "(...) or on() vector(0)" fallback fires when the counter is missing entirely (no series
+        # at all), e.g. after the friendly name of the device changed in zigbee2mqtt.
+        - alert: WS90NoMqttMessages
+          expr: (sum(increase(received_messages{container="ws90-exporter", topic="zigbee2mqtt/ecowitt_ws90", status="success"}[10m])) or on() vector(0)) == 0
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: "No WS90 messages reaching the mqtt-exporter"
+            description: "The ws90-exporter container received no message on zigbee2mqtt/ecowitt_ws90 within 10 minutes, for more than 30 minutes. Either the station stopped reporting, mosquitto is down, or the zigbee2mqtt friendly name no longer matches homeassistant/mqtt-exporter/config-ws90.yaml."
+        - alert: WS90BatteryLow
+          expr: ws90_battery_percent < 20
+          for: 6h
+          labels:
+            severity: warning
+          annotations:
+            summary: "Weather station ecowitt_ws90 battery below 20%"
+            description: "The WS90 weather station reports a battery level below 20% for 6 hours. Replace or charge the batteries before the station drops offline (solar charging does not help much in winter)."
+    # Not device specific: every mqtt2prometheus container of this deployment exports the gauge, so
+    # the group covers broker/shelly/zigbee2mqtt/ws90 alike. Without it a broker disconnect only
+    # shows up as "all my mqtt metrics went stale".
+    - name: mqtt-exporter.rules
+      rules:
+        - alert: MqttExporterDisconnectedFromBroker
+          expr: mqtt2prometheus_connected == 0
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "mqtt-exporter is not connected to mosquitto"
+            description: "A mqtt2prometheus container (job mqtt-exporter) has been disconnected from the broker for more than 15 minutes. All metrics it exports are stale. Check mosquitto, the mqtt-secrets credentials and the broker log."
