@@ -4,6 +4,15 @@ kind: Deployment
 metadata:
   name: mqtt-exporter-deployment
 spec:
+  # Recreate on purpose (like zigbee2mqtt): an mqtt2prometheus container keeps its
+  # whole state in memory and connects with the fixed client_id from its config
+  # file, so with the default RollingUpdate old and new pod overlap and fight over
+  # the same client_id - mosquitto then logs "Client <id> already connected,
+  # closing old connection" and drops messages for both. Both pods would also
+  # export byte identical series (the ServiceMonitor drops instance and pod), so
+  # the dying pod hides that the new cache is still empty.
+  strategy:
+    type: Recreate
   replicas: 1
   selector:
     matchLabels:

@@ -56,3 +56,21 @@ spec:
           annotations:
             summary: "mqtt-exporter is not connected to mosquitto"
             description: "A mqtt2prometheus container (job mqtt-exporter) has been disconnected from the broker for more than 15 minutes. All metrics it exports are stale. Check mosquitto, the mqtt-secrets credentials and the broker log."
+        # mqtt2prometheus has no persistence: a restarted container exports nothing
+        # for a device until that device publishes again. The zigbee2mqtt state
+        # topics are NOT retained by zigbee2mqtt (only */availability and bridge/*
+        # are) and the battery thermometers report roughly every 30 minutes, so
+        # every rollout of this deployment used to lose individual indoor
+        # temperatures for up to 30 minutes with nothing alerting on it. Availability
+        # is retained and comes back at once, so "online but no temperature series"
+        # is exactly that hole - it also catches a friendly name that no longer
+        # matches sensor_name_filter in config-zigbee2mqtt.yaml.
+        - alert: IndoorTemperatureSeriesMissing
+          expr: count by (sensor) (z2m_online{sensor=~"thermometer_.+"} == 1) unless count by (sensor) (z2m_temperature_celsius)
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "No indoor temperature metric for {{ $labels.sensor }}"
+            description: "zigbee2mqtt reports {{ $labels.sensor }} online, but the mqtt-exporter publishes no z2m_temperature_celsius for it. Either the mqtt-exporter pod restarted (empty cache until the sensor reports again, up to 30 min - see homeassistant/mqtt-exporter/README.md) or the friendly name no longer matches config-zigbee2mqtt.yaml. Check: kubectl -n homeassistant logs deploy/mqtt-exporter-deployment -c zigbee2mqtt-exporter --since=1h"
+
