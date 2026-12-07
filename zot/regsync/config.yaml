@@ -623,6 +623,7 @@ sync:
       allow:
         - "v\\d+\\.\\d+\\.\\d+"
       deny:
+        - "v2\\.1\\.24"
         - "v2\\.1\\.23"
         - "v2\\.1\\.22"
         - "v2\\.1\\.21"
@@ -768,10 +769,8 @@ sync:
       allow:
         - "v\\d+\\.\\d+\\.\\d+"
       deny:
-        - "v0\\.29\\.1"
-        - "v0\\.29\\.0"
-        - "v0\\.2[0-8]\\.\\d+"
-        - "v0\\.1\\d\\.\\d+"
+        - "v0\\.30\\.0"
+        - "v0\\.[1-2]\\d\\.\\d+"
         - "v0\\.\\d\\.\\d+"
   - source: quay.io/prometheus/node-exporter
     target: registry.fritz.box/quay.io/prometheus/node-exporter
