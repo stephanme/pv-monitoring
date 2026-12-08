@@ -86,10 +86,8 @@ sync:
         - "\\d+\\.\\d+\\.\\d+-distroless"
         - "\\d+\\.\\d+\\.\\d+-security-\\d+-distroless"
       deny:
-        - "13\\.3\\.2-distroless"
-        - "13\\.3\\.1-distroless"
-        - "13\\.3\\.0-distroless"
-        - "13\\.[0-2]\\..*"
+        - "13\\.4\\.0-distroless"
+        - "13\\.[0-3]\\..*"
         - "1[0-2]\\.\\d+\\..*"
         - "\\d\\..*"
   - source: docker.io/jaymedh/fritzbox_smarthome_exporter
@@ -274,6 +272,8 @@ sync:
       allow:
         - "v\\d+\\.\\d+\\.\\d+-build\\d+"
       deny:
+        - "v0\\.14\\.2-build20261207"
+        - "v0\\.14\\.1-build20261207"
         - "v0\\.14\\.0-build20261117"
         - "v0\\.14\\.0-build20261106"
         - "v0\\.1[0-3]\\..*"
@@ -366,6 +366,7 @@ sync:
       allow:
         - "\\d+\\.\\d+\\.\\d+-alpine"
       deny:
+        - "8\\.12\\.2-alpine"
         - "8\\.12\\.1-alpine"
         - "8\\.12\\.0-alpine"
         - "8\\.1[0-1]\\..*"
@@ -406,8 +407,8 @@ sync:
       allow:
         - "\\d+\\.\\d+\\.\\d+"
       deny:
-        - "4\\.146\\.0"
-        - "4\\.14[0-5]\\.\\d+"
+        - "4\\.149\\.1"
+        - "4\\.14[0-8]\\.\\d+"
         - "4\\.1[0-3]\\d\\.\\d+"
         - "4\\.\\d\\d\\.\\d+"
         - "4\\.\\d\\.\\d+"
@@ -430,6 +431,7 @@ sync:
       allow:
         - "202\\d\\.\\d+\\.\\d+"
       deny:
+        - "2026\\.12\\.1"
         - "2026\\.12\\.0"
         - "2026\\.1[0-1]\\.\\d+"
         - "2026\\.\\d\\.\\d+"
@@ -538,13 +540,8 @@ sync:
       allow:
         - "\\d+\\.\\d+\\.\\d+-slim"
       deny:
-        - "0\\.13\\.5-slim"
-        - "0\\.13\\.4-slim"
-        - "0\\.13\\.3-slim"
-        - "0\\.13\\.2-slim"
-        - "0\\.13\\.1-slim"
-        - "0\\.13\\.0-slim"
-        - "0\\.1[0-2]\\.\\d+-slim"
+        - "0\\.14\\.0-slim"
+        - "0\\.1[0-3]\\.\\d+-slim"
         - "0\\.\\d\\.\\d+-slim"
   - source: ghcr.io/stephanme/custom-open-terminal
     target: registry.fritz.box/ghcr.io/stephanme/custom-open-terminal
@@ -858,6 +855,7 @@ sync:
       allow:
         - "v\\d+\\.\\d+\\.\\d+"
       deny:
+        - "v1\\.37\\.4"
         - "v1\\.37\\.3"
         - "v1\\.37\\.2"
         - "v1\\.37\\.1"
