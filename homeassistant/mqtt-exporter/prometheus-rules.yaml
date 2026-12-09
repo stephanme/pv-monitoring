@@ -4,25 +4,22 @@ kind: PrometheusRule
 metadata:
   name: mqtt-exporter
   namespace: homeassistant
+  labels:
+    release: prometheus # selector of prometheus-kube-prometheus-prometheus
+    role: alert-rules
 spec:
   groups:
     # Alerts for the weather station in config-ws90.yaml
     - name: ws90.rules
       rules:
-        # The station sleeps between reports but still publishes every few seconds while it is
-        # reachable, so a longer silence really means "the sensor is gone": flat battery, out of
-        # range, or zigbee2mqtt stuck. The station is a battery powered end device, so give the
-        # zigbee coordinator time to notice before paging.
-        - alert: WS90Offline
-          expr: z2m_online{sensor="ecowitt_ws90"} == 0
-          for: 1h
-          labels:
-            severity: warning
-          annotations:
-            summary: "Weather station ecowitt_ws90 is offline"
-            description: "zigbee2mqtt reports the WS90 weather station as offline for more than 1 hour. Check battery and range; the last known values stay in Prometheus (cache timeout -1) and must not be trusted while this alert fires."
-        # Belt and braces: the availability topic can lag for sleepy devices, the exporter's own
-        # per topic message counter cannot. Scoped to container="ws90-exporter" on purpose - the
+        # Primary liveness alert for the station. Faster than watching z2m_online, which only
+        # flips to 0 once zigbee2mqtt confirmed the silence via its availability checks
+        # (~2 h for battery devices via availability.passive.timeout, ~10-60 min for mains):
+        # this fires ~40 min after the station goes quiet (10 min silence window + 30 min for),
+        # and also catches a broken mosquitto/exporter path, which the availability gauge cannot.
+        # The station checks in about every minute, so a 10 min silence already means
+        # "the sensor is gone": flat battery, out of range, or zigbee2mqtt stuck.
+        # Scoped to container="ws90-exporter" on purpose - the
         # generic zigbee2mqtt container (topic zigbee2mqtt/+) counts the same messages and would
         # keep this alert green while the ws90 exporter itself is broken. The
         # "(...) or on() vector(0)" fallback fires when the counter is missing entirely (no series
@@ -43,19 +40,22 @@ spec:
           annotations:
             summary: "Weather station ecowitt_ws90 battery below 20%"
             description: "The WS90 weather station reports a battery level below 20% for 6 hours. Replace or charge the batteries before the station drops offline (solar charging does not help much in winter)."
-    # Not device specific: every mqtt2prometheus container of this deployment exports the gauge, so
-    # the group covers broker/shelly/zigbee2mqtt/ws90 alike. Without it a broker disconnect only
-    # shows up as "all my mqtt metrics went stale".
-    - name: mqtt-exporter.rules
+    - name: zigbee.rules
       rules:
-        - alert: MqttExporterDisconnectedFromBroker
-          expr: mqtt2prometheus_connected == 0
-          for: 15m
+        # Battery devices on a fixed reporting schedule: the six thermometers check in every 15-40
+        # minutes (README: gaps of ~30 minutes are normal). Covers and cover_remote_control
+        # are excluded on purpose: they only publish on movement/button press, so silence is normal
+        # for them and a silence alert would fire constantly. Same reasoning as WS90NoMqttMessages:
+        # for battery devices the per-topic message counter, not z2m_online, is the honest liveness
+        # signal. 2 h without a single message is ~4x the worst normal gap.
+        - alert: ThermometerNoMqttMessages
+          expr: (increase(received_messages{container="zigbee2mqtt-exporter", topic=~"zigbee2mqtt/thermometer_.+", status="success"}[2h]) or on() vector(0)) == 0
+          for: 30m
           labels:
             severity: warning
           annotations:
-            summary: "mqtt-exporter is not connected to mosquitto"
-            description: "A mqtt2prometheus container (job mqtt-exporter) has been disconnected from the broker for more than 15 minutes. All metrics it exports are stale. Check mosquitto, the mqtt-secrets credentials and the broker log."
+            summary: "No messages from {{ $labels.topic }}"
+            description: "The mqtt-exporter received no message from {{ $labels.topic }} within 2 hours; the thermometers report every 15-40 minutes. Battery flat or device out of range - or the whole zigbee path is down: a hung coordinator silences all devices at once, check kubectl -n homeassistant logs deploy/zigbee2mqtt for 'Failed to ping'."
         # mqtt2prometheus has no persistence: a restarted container exports nothing
         # for a device until that device publishes again. The zigbee2mqtt state
         # topics are NOT retained by zigbee2mqtt (only */availability and bridge/*
@@ -73,4 +73,38 @@ spec:
           annotations:
             summary: "No indoor temperature metric for {{ $labels.sensor }}"
             description: "zigbee2mqtt reports {{ $labels.sensor }} online, but the mqtt-exporter publishes no z2m_temperature_celsius for it. Either the mqtt-exporter pod restarted (empty cache until the sensor reports again, up to 30 min - see homeassistant/mqtt-exporter/README.md) or the friendly name no longer matches config-zigbee2mqtt.yaml. Check: kubectl -n homeassistant logs deploy/mqtt-exporter-deployment -c zigbee2mqtt-exporter --since=1h"
+        # General availability alert: z2m_online == 0 means zigbee2mqtt itself confirmed the
+        # device unreachable. Expected latency by device type: mains-powered routers within
+        # ~10-60 min (ping checks with backoff), battery devices within ~2 h + check
+        # granularity (availability.passive.timeout = 120 in the z2m ConfigMap). The gauge
+        # never goes absent (availability exporter cache timeout -1), so this also catches
+        # "went offline long ago and nobody looked". cover_remote_control is excluded: battery,
+        # press-driven, no fixed reporting schedule - with the 2 h passive timeout it would
+        # flap offline whenever idle (it should also get `availability: false` in
+        # /data/devices.yaml). Complements the message-silence alerts: those fire from the
+        # data path (WS90 within ~40 min, thermometers within ~2.5 h), this one only when
+        # z2m confirmed the device gone; a dead zigbee2mqtt itself is invisible to both the
+        # gauge and this alert - MqttExporterDisconnectedFromBroker and the silence alerts
+        # cover that.
+        - alert: ZigbeeDeviceOffline
+          expr: z2m_online{sensor!="cover_remote_control"} == 0
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Zigbee device {{ $labels.sensor }} is offline"
+            description: "zigbee2mqtt reports {{ $labels.sensor }} as unreachable for more than 30 minutes. Mains-powered: check power/range and the coordinator log (kubectl -n homeassistant logs deploy/zigbee2mqtt). Battery: check the battery. A hung coordinator marks all routers offline at once - if several devices fire together, suspect the coordinator."
 
+    # Not device specific: every mqtt2prometheus container of this deployment exports the gauge, so
+    # the group covers broker/shelly/zigbee2mqtt/ws90 alike. Without it a broker disconnect only
+    # shows up as "all my mqtt metrics went stale".
+    - name: mqtt-exporter.rules
+      rules:
+        - alert: MqttExporterDisconnectedFromBroker
+          expr: mqtt2prometheus_connected == 0
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "mqtt-exporter is not connected to mosquitto"
+            description: "A mqtt2prometheus container (job mqtt-exporter) has been disconnected from the broker for more than 15 minutes. All metrics it exports are stale. Check mosquitto, the mqtt-secrets credentials and the broker log."

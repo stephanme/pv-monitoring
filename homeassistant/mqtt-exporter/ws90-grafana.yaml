@@ -2245,7 +2245,7 @@ data:
           ],
           "title": "Data freshness",
           "type": "timeseries",
-          "description": "z2m_online comes from the zigbee2mqtt availability topic, the message counter from the ws90-exporter itself. Both flatline when the station stops reporting - the values above then keep showing the last received measurement (cache timeout -1)."
+          "description": "z2m_online comes from the zigbee2mqtt availability topic, the message counter from the ws90-exporter itself. Both flatline when the station stops reporting - the values above then keep showing the last received measurement until the 2 h cache timeout drops them."
         }
       ],
       "preload": false,

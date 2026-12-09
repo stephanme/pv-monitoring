@@ -13,9 +13,13 @@ cache:
   # Timeout. Each received metric will be presented for this time if no update is send via MQTT.
   # Set the timeout to -1 to disable the deletion of metrics from the cache. The exporter presents the
   # ingest timestamp to prometheus.
-  # -1 keeps the last value visible when the station stops reporting - staleness is alerted on via
-  # z2m_online / received_messages instead (see prometheus-rules.yaml).
-  timeout: -1
+  # 2h matches availability.passive.timeout in the z2m ConfigMap: two hours of silence is the
+  # system's authoritative "the station is dead" boundary (z2m marks the device offline, the
+  # retained state expires, ZigbeeDeviceOffline fires ~2.5 h), so ws90_* stops appearing at
+  # exactly that point instead of lingering as zombies with fresh-looking timestamps
+  # (omit_timestamp). WS90NoMqttMessages pages ~40 min in, so nobody is uninformed while the
+  # values persist; the station checks in about every minute - a ~120x margin.
+  timeout: 2h
 # This is a list of valid metrics. Only metrics listed here will be exported.
 # Units are the ones zigbee2mqtt publishes for the Shelly WS90 (see ../README.md), the prom names
 # carry the unit. linkquality is left to config-zigbee2mqtt.yaml (z2m_linkquality), the nested

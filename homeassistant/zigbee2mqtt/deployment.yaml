@@ -109,8 +109,17 @@ data:
     # Home Assistant integration (MQTT discovery)
     homeassistant: 
       enabled: true
+    # Battery (passive) devices are marked offline when they do not check in for this long
+    # (minutes; default 1500 = 25 h). The slowest scheduled reporter is the Tuya thermometer
+    # (~30 min), so 2 h is a ~4x margin; mains-powered devices use ping checks instead
+    # (active.timeout, default 10 min) and are unaffected. Watch out for battery devices
+    # without a fixed schedule - cover_remote_control only reports on button press and
+    # would flap offline whenever idle: give it `availability: false` in /data/devices.yaml.
+    # Requires a pod restart to take effect.
     availability: 
       enabled: true
+      passive:
+        timeout: 120
     mqtt:
       base_topic: zigbee2mqtt
       server: mqtt://mosquitto.homeassistant.svc.cluster.local

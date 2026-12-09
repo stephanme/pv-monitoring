@@ -59,20 +59,26 @@ together with `retain`: MQTT 5 Message Expiry applies to retained messages only.
 
 ## Staleness
 
-`cache.timeout` decides how long a value is exported without a fresh message:
-`24h` in config-shelly.yaml, config-shellygen4.yaml and
-config-zigbee2mqtt-availability.yaml, `-1` (never deleted) in the other five. For
-the ones set to `-1` that is deliberate - the Tuya battery thermometers publish
-only every ~30 minutes, covers only on movement, and the broker statistics and the
-WS90 are the metrics this deployment cares about most. The price is that a device
-which stopped publishing keeps exporting its last value indefinitely,
-indistinguishable from a live one. Check `z2m_online` (zigbee) or `shelly_online`
-(Shelly) before trusting a value, and expect gaps of about 30 minutes between two
-readings of the same thermometer to be normal.
+`cache.timeout` decides how long a value is exported without a fresh message.
+config-ws90.yaml uses `2h`, matching `availability.passive.timeout` in the z2m
+ConfigMap: two hours of silence is the system's authoritative "device is dead"
+boundary (z2m marks it offline, the retained state expires, `ZigbeeDeviceOffline`
+fires ~2.5 h), so `ws90_*` stops appearing at exactly that point instead of
+lingering as zombies; `WS90NoMqttMessages` pages ~40 min in. `24h` in
+config-shelly.yaml and config-shellygen4.yaml, `-1` (never deleted) in the other
+five: the Tuya battery thermometers publish only every ~30 minutes, covers only on
+movement, and the availability exporter needs `-1` because zigbee2mqtt publishes
+availability only on transitions, so a finite timeout made `z2m_online` go absent
+while everything was fine. The price of `-1` is that a device which stopped
+publishing keeps exporting its last value indefinitely, indistinguishable from a
+live one - check `shelly_online` (Shelly), `z2m_online` (zigbee - corrected within
+~10-60 min for mains and ~2 h for battery devices by zigbee2mqtt's availability
+checks) or the `received_messages` counters before trusting a value, and expect
+gaps of about 30 minutes between two readings of the same thermometer to be normal.
 
 ## Alerting
 
-`prometheus-rules.yaml`, both groups in the `homeassistant` namespace:
+`prometheus-rules.yaml`, all groups in the `homeassistant` namespace:
 
 - `MqttExporterDisconnectedFromBroker` - a container has been off the broker for
   15 min, so everything it exports is stale.
@@ -80,5 +86,12 @@ readings of the same thermometer to be normal.
   but for which no `z2m_temperature_celsius` exists. Covers an exporter that lost
   the device (empty cache, dropped subscription) and a friendly name that no
   longer matches `sensor_name_filter` in config-zigbee2mqtt.yaml.
-- `WS90Offline`, `WS90NoMqttMessages`, `WS90BatteryLow` - see the comments in the
-  file.
+- `WS90NoMqttMessages`, `ThermometerNoMqttMessages`, `WS90BatteryLow` - liveness of the
+  battery devices via their per-topic `received_messages` counter. Faster than watching
+  `z2m_online` (WS90: ~40 min after death vs ~2.5 h) and catches a broken MQTT path,
+  which the availability gauge cannot. See the comments in the file.
+- `ZigbeeDeviceOffline` - `z2m_online == 0`, i.e. zigbee2mqtt confirmed the device
+  unreachable (excluding `cover_remote_control`: press-driven battery device that would
+  flap under the 2 h passive timeout - it should also get `availability: false` in
+  `/data/devices.yaml`). Fires ~10-60 min after mains devices die, ~2 h after battery
+  devices (availability.passive.timeout = 120 in the z2m ConfigMap).

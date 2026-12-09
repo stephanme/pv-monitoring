@@ -9,13 +9,23 @@ mqtt:
   # The regular expression must contain a named capture group with the name deviceid
   # !! yaml and regexp escaping !!
   device_id_regex: "zigbee2mqtt/(?P<deviceid>[^/]+)/.*"
-  # The MQTT QoS level
-  qos: 0
+  # The MQTT QoS level - 1 so a state change is not silently lost; with the cache timeout
+  # at -1 a missed message would otherwise persist until the next transition.
+  qos: 1
 cache:
   # Timeout. Each received metric will be presented for this time if no update is send via MQTT.
   # Set the timeout to -1 to disable the deletion of metrics from the cache. The exporter presents the ingest timestamp
   # to prometheus.
-  timeout: 24h
+  # -1 (never delete) on purpose: zigbee2mqtt publishes availability only on state
+  # transitions, so a healthy device produces no messages for days. With -1 the exporter holds the last known state
+  # indefinitely, turning z2m_online into a continuous gauge. Real failures still correct
+  # it within hours (mains: ping checks ~10 min + backoff; battery: availability.passive.timeout
+  # = 2h), and a completely dead zigbee2mqtt stops all publishes - that case is covered by
+  # the message-silence alerts (WS90NoMqttMessages, ThermometerNoMqttMessages), not by this
+  # gauge. Caveat: an exporter restart empties the cache; values come back via the retained
+  # messages only if published within the last 2h, else at the next transition - after a
+  # restart of both pods, the z2m startup snapshot refills everything.
+  timeout: -1
 # This is a list of valid metrics. Only metrics listed here will be exported
 metrics:
   - prom_name: z2m_online
