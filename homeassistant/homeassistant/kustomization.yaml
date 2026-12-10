@@ -7,7 +7,7 @@ images:
 - name: ghcr.io/home-assistant/home-assistant
   newTag: "2026.12.2"
 - name: ghcr.io/coder/code-server
-  newTag: "4.149.1"
+  newTag: "4.150.0"
 
 # no app.kubernetes.io/* labels block here (unlike music-assistant/immich):
 # includeSelectors would add matchLabels to the existing selector and kubectl
