@@ -5,7 +5,7 @@ namespace: homeassistant
 
 images:
 - name: ghcr.io/music-assistant/server
-  newTag: "2.10.15"
+  newTag: "2.10.16"
 
 labels:
   - pairs:
