@@ -5,7 +5,7 @@ namespace: homeassistant
 
 images:
 - name: ghcr.io/yuzi-co/btproxy
-  newTag: "0.10.0"
+  newTag: "0.11.0"
 
 # busybox (initContainer) is intentionally not listed: it is deployed untagged
 # (:latest), is only a "wait for hci0" check and is not meant to be pinned
