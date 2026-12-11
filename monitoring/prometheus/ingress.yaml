@@ -38,6 +38,7 @@ spec:
     - name: prometheus-kube-prometheus-prometheus
       port: 9090
 ---
+# Alert manager plain http LAN route: 301 to the https route.
 apiVersion: traefik.io/v1alpha1
 kind: IngressRoute
 metadata:
@@ -49,7 +50,7 @@ spec:
   - kind: Rule
     match: Host(`monitoring.fritz.box`) && PathPrefix(`/alertmanager`)
     middlewares:
-    - name: prometheus-compress
+    - name: alertmanager-http-redirect
     services:
     - name: prometheus-kube-prometheus-alertmanager
       port: 9093
@@ -121,12 +122,50 @@ spec:
     - match: Host(`monitoring.stephanme.de`) && PathPrefix(`/alertmanager`)
       kind: Rule
       middlewares:
+        - name: alertmanager-oidc
         - name: prometheus-compress
       services:
         - name: prometheus-kube-prometheus-alertmanager
           port: 9093
   tls:
     secretName: monitoring-stephanme-de
+---
+# Pocket ID single sign-on for the Alertmanager UI, admins only (https route).
+# Alertmanager has no login of its own, so authentication happens in Traefik.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: alertmanager-oidc
+spec:
+  plugin:
+    traefik-oidc-auth:
+      Secret: "urn:k8s:secret:alertmanager-oidc:plugin-secret"
+      Provider:
+        Url: "https://pocketid.stephanme.de"
+        ClientId: "urn:k8s:secret:alertmanager-oidc:client-id"
+        ClientSecret: "urn:k8s:secret:alertmanager-oidc:client-secret"
+      Scopes: ["openid", "profile", "email", "groups"]
+      # must match the Callback URL of the Pocket ID client, byte for byte
+      CallbackUri: "https://monitoring.stephanme.de/alertmanager/oidc/callback"
+      LogoutUri: "/alertmanager/logout"
+      # must be registered as Logout Callback URL in Pocket ID
+      PostLogoutRedirectUri: "https://monitoring.stephanme.de/alertmanager/"
+      Authorization:
+        CheckOnEveryRequest: true
+        AssertClaims:
+          - Name: groups
+            AnyOf: ["admins"]
+---
+# http://monitoring.fritz.box/alertmanager... -> the same path on https (permanent)
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: alertmanager-http-redirect
+spec:
+  redirectRegex:
+    regex: ^http://monitoring\.fritz\.box/alertmanager(/.*)?$
+    replacement: https://monitoring.stephanme.de/alertmanager$1
+    permanent: true
 ---
 apiVersion: traefik.io/v1alpha1
 kind: IngressRoute

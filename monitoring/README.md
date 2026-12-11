@@ -44,8 +44,8 @@ had; only the hostnames changed.
 | `https://monitoring.stephanme.de/grafana` | `prometheus-grafana-tls` | Pocket ID SSO + local admin, anonymous Viewer |
 | `https://monitoring.stephanme.de/prometheus` | `prometheus-kube-prometheus-prometheus-tls` | none |
 | `https://monitoring.stephanme.de/prometheus-lt` | `prometheus-lt-kube-prometh-prometheus-tls` | none |
-| `https://monitoring.stephanme.de/alertmanager` | `kube-prometheus-stack-alertmanager-tls` | none |
-| `http://monitoring.fritz.box/<same paths>` | the four routes without `-tls` | none |
+| `https://monitoring.stephanme.de/alertmanager` | `kube-prometheus-stack-alertmanager-tls` | Pocket ID SSO, only members of the Pocket ID group `admins` |
+| `http://monitoring.fritz.box/<same paths>` | the four routes without `-tls` | none (`/alertmanager` instead 301s to https) |
 | `http://monitoring.stephanme.de/<anything>` | `monitoring-http-redirect` | 301 to https |
 | `http://k3s.fritz.box/<old paths>` | `monitoring-k3s-http-redirect` | 301 to the same path on https |
 | `<any of the hosts>/` | `monitoring-root`, `monitoring-root-tls` | 301 to `/grafana/` |
@@ -70,6 +70,48 @@ and is resolved inside the LAN by dnsmasq.
   snapshot in [prometheus/backup.yaml](./prometheus/backup.yaml)), so the routes keep
   `/prometheus*/api/v1/admin` out of every routed path - do not remove those `!PathPrefix()`
   conditions when editing the routes.
+
+## Alertmanager login (Pocket ID)
+
+Alertmanager has no login of its own, so authentication happens in Traefik: the
+`alertmanager-oidc` middleware in [prometheus/ingress.yaml](./prometheus/ingress.yaml) is a
+[`traefik-oidc-auth`](https://traefik-oidc-auth.sevensolutions.cc/) plugin middleware.
+Only members of the Pocket ID user group `admins` may open the UI, everyone
+else gets a 403 page after signing in.
+
+The UI lives under `/alertmanager`, so the `CallbackUri` is absolute and below
+the path prefix (`https://monitoring.stephanme.de/alertmanager/oidc/callback`) - the plugin
+intercepts it inside the route's `PathPrefix(/alertmanager)` match, no extra callback route is
+needed. Logout lands on `https://monitoring.stephanme.de/alertmanager/`.
+
+There is deliberately **no plain-http LAN route** for Alertmanager as Pocket ID callbacks must be
+https.
+
+One-time setup in Pocket ID (<https://pocketid.stephanme.de>):
+
+1. Administration -> OIDC Clients -> Add OIDC Client, name e.g. `Alertmanager`, **confidential** client.
+2. Callback URL `https://monitoring.stephanme.de/alertmanager/oidc/callback`, Logout Callback URL
+   `https://monitoring.stephanme.de/alertmanager/` (must match `PostLogoutRedirectUri` byte for
+   byte, otherwise logout fails - see
+   [traefik-oidc-auth Pocket ID guide](https://traefik-oidc-auth.sevensolutions.cc/docs/identity-providers/pocket-id)).
+   `Skip Consent` can be enabled, it is our own client.
+3. Access tab: restrict the client to the `admins` user group.
+4. Copy client ID and secret into `prometheus/secrets.yaml` (gitignored, template:
+   [prometheus/secrets.yaml.template](./prometheus/secrets.yaml.template)) together with a
+   32-character `plugin-secret` (`openssl rand -base64 24 | cut -c1-32`), then `./deploy.sh`.
+
+Failure modes:
+
+- Traefik resolves the `urn:k8s:secret:...` references from the `monitoring` namespace. If the
+  Secret `alertmanager-oidc` or a key is missing the Middleware is invalid and Traefik does not
+  serve `https://monitoring.stephanme.de/alertmanager` at all (`kubectl -n monitoring get secret
+  alertmanager-oidc` to check).
+- With placeholder values the route is served but the Pocket ID login fails (client credentials
+  rejected by Pocket ID) - the 403/redirect loop is then a misconfigured client, not a broken
+  route.
+- Self-dependency: Pocket ID runs in this cluster and is reached through Traefik itself.
+  If Pocket ID or Traefik is down there is no break-glass route for Alertmanager - reach the
+  service in-cluster instead (`kubectl -n monitoring port-forward svc/prometheus-kube-prometheus-alertmanager 9093`).
 
 ## Grafana login
 
