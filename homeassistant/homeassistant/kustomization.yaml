@@ -5,7 +5,7 @@ namespace: homeassistant
 
 images:
 - name: ghcr.io/home-assistant/home-assistant
-  newTag: "2026.12.1"
+  newTag: "2026.12.2"
 - name: ghcr.io/coder/code-server
   newTag: "4.149.1"
 
