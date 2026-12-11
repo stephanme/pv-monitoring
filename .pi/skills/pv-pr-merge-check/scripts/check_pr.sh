@@ -142,8 +142,20 @@ required_arches() {
 
 # ------------------------------------------------------------------- PR ----
 
-if ! pr_json=$(gh pr view "$PR" --json number,title,state,url,baseRefName,headRefName 2>&1); then
-  echo "ERROR: gh pr view $PR failed: $pr_json" >&2
+# Capture stdout only: gh (>= 2.106) prints hints to stderr; merging them into
+# the JSON capture breaks jq and yields empty vars -> false "MERGEABLE".
+if ! pr_json=$(gh pr view "$PR" --json number,title,state,url,baseRefName,headRefName 2>"$TMPDIR/gh-err.log"); then
+  echo "ERROR: gh pr view $PR failed:" >&2
+  cat "$TMPDIR/gh-err.log" >&2
+  exit 2
+fi
+if ! echo "$pr_json" | jq -e . >/dev/null 2>&1; then
+  echo "ERROR: gh pr view $PR did not return JSON:" >&2
+  echo "$pr_json" >&2
+  exit 2
+fi
+if [[ -z "$(echo "$pr_json" | jq -r .headRefName)" || -z "$(echo "$pr_json" | jq -r .baseRefName)" ]]; then
+  echo "ERROR: gh pr view $PR returned empty base/head ref" >&2
   exit 2
 fi
 title=$(echo "$pr_json" | jq -r .title)
@@ -155,15 +167,19 @@ url=$(echo "$pr_json" | jq -r .url)
 echo "PR #$PR: $title"
 echo "  state: $state   base: $base   head: $head"
 
-git fetch -q origin "$head" "$base"
+# Explicit refspecs so the remote-tracking refs are refreshed (a bare
+# `git fetch origin <branch>` only updates FETCH_HEAD on some git versions).
+git fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" \
+              "+refs/heads/$head:refs/remotes/origin/$head" >/dev/null 2>&1 || true
 BASE_SHA="origin/$base"
-# Renovate PRs from branches in-repo; if head is a fork, gh gives refs/pull/N/head
-if ! git rev-parse -q --verify "origin/$head" >/dev/null; then
-  git fetch -q origin "+refs/pull/$PR/head:refs/remotes/origin/pr-$PR"
-  BASE_SHA="origin/pr-$PR"
-fi
 HEAD_SHA="origin/$head"
-git rev-parse -q --verify "$HEAD_SHA" >/dev/null || HEAD_SHA="origin/pr-$PR"
+# Renovate PRs use in-repo branches; if head is a fork, origin/$head does not
+# exist and we fall back to the PR ref (base stays the base branch!).
+if ! git rev-parse -q --verify "$HEAD_SHA" >/dev/null; then
+  git fetch -q origin "+refs/pull/$PR/head:refs/remotes/origin/pr-$PR"
+  HEAD_SHA="origin/pr-$PR"
+fi
+git rev-parse -q --verify "$HEAD_SHA" >/dev/null || { echo "ERROR: cannot resolve PR head" >&2; exit 2; }
 
 # Working tree at PR head, so kustomize build can resolve bases/overlays.
 WORKTREE="$TMPDIR/head"
