@@ -1444,11 +1444,11 @@ data:
               },
               {
                 "selected": false,
-                "text": "1M",
-                "value": "1M"
+                "text": "30d",
+                "value": "30d"
               }
             ],
-            "query": "5m,1h,1d,1w,1M",
+            "query": "5m,1h,1d,1w,30d",
             "refresh": 2,
             "type": "interval"
           },
