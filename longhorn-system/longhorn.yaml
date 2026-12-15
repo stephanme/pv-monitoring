@@ -9,7 +9,7 @@ spec:
   # renovate: HelmChart
   repo: https://charts.longhorn.io
   chart: longhorn
-  version: 1.13.0
+  version: 1.13.1
   targetNamespace: longhorn-system
   timeout: 1h
   failurePolicy: abort
