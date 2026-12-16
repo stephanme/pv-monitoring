@@ -62,7 +62,19 @@ Exit codes: `0` = mergeable, `1` = NOT mergeable, `2` = tooling/usage error.
    - **rancher `HelmChart` resources** (`helm.cattle.io/v1`): renders the new
      chart version with the PR's `valuesContent` via `helm template` and
      extracts the resulting `image:` references (this is what actually gets
-     deployed, including default tags derived from `appVersion`).
+     deployed, including default tags derived from `appVersion`). It then also
+     scans the chart's own `values.yaml` defaults (deep-merged with the PR's
+     `valuesContent`) for `repository`/`tag` stanzas the chart does **not**
+     render into templates — images the chart's workload deploys at runtime
+     (e.g. Longhorn's CSI sidecars, engine and instance-manager, created by
+     longhorn-manager). Those refs are mirror-checked in a separate
+     "Chart values image defaults" section and count toward the verdict — but
+     only when the workload actually pulls them: the ref's repository must
+     appear in `zot/regsync/config.yaml` (mirroring intent) or among images
+     currently running in the chart's target namespace. This skips optional
+     components a chart declares but never deploys (e.g. Thanos in
+     kube-prometheus-stack unless object storage is enabled), which would
+     otherwise be false merge blockers.
    - **`kustomization.yaml` changes**: runs `kustomize build` on the PR-head
      copy of the changed overlay directory (via a temporary git worktree) and
      extracts the rendered `image:` references. This catches `images:` name
@@ -72,6 +84,13 @@ Exit codes: `0` = mergeable, `1` = NOT mergeable, `2` = tooling/usage error.
      degrades to extracting the overlay's own `images:` entries
      (`name:newTag`) instead of silently reporting no images.
    - **plain manifests**: extracts every `image:` key with `yq`.
+   All three paths only treat **single-line string** `image:` values as image
+   references: CRD/schema entries where `image` is a map (e.g. Longhorn's
+   settings schema `{description: ..., type: string}`) or a multi-line
+   description string are ignored, so they never leak in as bogus images.
+   If `helm template` fails (e.g. stale chart index) and no images can be
+   extracted at all, the check exits `2` instead of falsely reporting
+   MERGEABLE on empty output.
 3. Normalizes each image (default registry `docker.io`, `library/` prefix for
    Docker official images, `latest` fallback) and checks the mirror path
    `registry.fritz.box/<registry>/<repo>:<tag>` with
@@ -102,7 +121,11 @@ Exit codes: `0` = mergeable, `1` = NOT mergeable, `2` = tooling/usage error.
   `helm test`, usually NOT a merge blocker)? Report the distinction.
 - If a missing image is also **denied** in `zot/regsync/config.yaml`, regsync
   will never mirror it — flag that a deny-list/allow-list change or manual
-  mirror is required, not just waiting for the next sync.
+  mirror is required, not just waiting for the next sync. Note that regsync
+  **anchors** its tag regexes to `^...$`: an `allow` pattern that does not
+  match the tag's exact format (e.g. Longhorn's date-suffixed CSI tags
+  `v4.13.1-20261210` against allow `v\d+\.\d+\.\d+`) is never mirrored
+  either — the allow pattern itself needs widening, not just a deny change.
 - A differing top-level index digest between mirror and upstream is normal here
   (the regsync job recreates index manifests via `regctl index create`);
   per-architecture manifest digests are what must match upstream.

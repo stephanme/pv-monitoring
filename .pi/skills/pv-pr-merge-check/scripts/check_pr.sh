@@ -13,7 +13,10 @@
 #
 # Handles:
 #   * rancher HelmChart resources (helm.cattle.io/v1): resolves the images the
-#     new chart version pulls by rendering the chart with the PR's valuesContent.
+#     new chart version pulls by rendering the chart with the PR's valuesContent,
+#     plus image stanzas the chart declares in values.yaml but does not render
+#     into templates (runtime-managed images, e.g. Longhorn's CSI sidecars,
+#     engine and instance-manager, deployed by longhorn-manager).
 #   * kustomization.yaml changes: runs `kustomize build` on the PR head copy of
 #     the changed overlay and extracts the rendered `image:` references
 #     (catches `images: name/newTag` patches, which have no literal `image:` key).
@@ -140,6 +143,78 @@ required_arches() {
   esac
 }
 
+# extract_image_refs [file] -> one image reference per line (stdin if no file).
+# Only `image` values that are single-line strings count. This filters out
+# CRD/schema entries where `image` is a map (e.g. Longhorn's settings schema:
+# {description: ..., type: string}) or a multi-line block string, which the
+# raw `[.. | select(has("image"))]` walk used to emit as bogus "images".
+extract_image_refs() {
+  yq -N -r '[.. | select(has("image")) | .image | select(. != null) | select(tag == "!!str") | select(test("^\\S+$"))] | .[]' "$@" 2>/dev/null | grep -v '^$' || true
+}
+
+# extract_values_images [file] -> one image ref per line, from chart-style
+# values stanzas: map nodes with non-empty string `repository` + `tag` keys,
+# optionally prefixed by a non-empty `registry` key. Reads stdin if no file.
+# Used for images a chart declares in values.yaml but does NOT render into
+# templates (the chart's workload deploys them at runtime, e.g. Longhorn's
+# CSI sidecars, engine and instance-manager).
+extract_values_images() {
+  yq -N -r '.. | select(. != null) | select(tag == "!!map") | select(has("repository") and has("tag")) | select((.repository | tag) == "!!str" and (.tag | tag) == "!!str") | select(.repository != "" and .tag != "") | . as $n | ($n.registry // "") as $r | (if $r == "" then "" elif $r | endswith("/") then $r else $r + "/" end) + $n.repository + ":" + $n.tag' "$@" 2>/dev/null | grep -v '^$' || true
+}
+
+# normalize_for_dedup <image> -> canonical "registry/repo:tag" form, so that
+# "longhornio/foo:v1" and "docker.io/longhornio/foo:v1" compare equal.
+normalize_for_dedup() {
+  local rt; rt=$(normalize_image "$1"); echo "${rt%% *}/${rt#* }"
+}
+
+# check_image <image> -> mirror-check one image: prints OK / SKIP / MISSING
+# and updates the global checked/missing counters.
+check_image() {
+  local img="$1" req_arches cand found="" tried="" best_hit="" best_missing=999 best_missing_list=""
+  local arch_missing=() candidates=()
+  req_arches=$(required_arches "$img")
+  if [[ "$req_arches" == "skip" ]]; then
+    echo "  SKIP     $img  (never mirrored by design -> excluded from merge check)"
+    return
+  fi
+  mapfile -t candidates < <(mirror_candidates "$img")
+  checked=$((checked+1))
+  for cand in "${candidates[@]}"; do
+    arch_missing=()
+    for arch in $req_arches; do
+      if ! regctl manifest head --platform "$arch" "$cand" >/dev/null 2>&1; then
+        arch_missing+=("$arch")
+      fi
+    done
+    if [[ ${#arch_missing[@]} -eq 0 ]]; then
+      found="$cand"
+      break
+    fi
+    tried="$tried $cand"
+    if (( ${#arch_missing[@]} < best_missing )); then
+      best_missing=${#arch_missing[@]}
+      best_hit="$cand"
+      best_missing_list="${arch_missing[*]}"
+    fi
+  done
+  if [[ -n "$found" ]]; then
+    if [[ "$req_arches" != "$ARCHES" ]]; then
+      echo "  OK       $img  ->  $found  [arch policy: $req_arches]"
+    else
+      echo "  OK       $img  ->  $found"
+    fi
+  else
+    missing=$((missing+1))
+    echo "  MISSING  $img"
+    echo "           -> $best_hit  [missing: $best_missing_list]"
+    for cand in $tried; do
+      [[ "$cand" == "$best_hit" ]] && continue
+      echo "           (also tried $cand)"
+    done
+  fi
+}
+
 # ------------------------------------------------------------------- PR ----
 
 # Capture stdout only: gh (>= 2.106) prints hints to stderr; merging them into
@@ -198,6 +273,22 @@ fi
 
 images_file="$TMPDIR/images.txt"
 : >"$images_file"
+values_images_file="$TMPDIR/values_images.txt"
+: >"$values_images_file"
+running_repos_file="$TMPDIR/running_repos.txt"
+: >"$running_repos_file"
+# repos the lab intends to mirror (zot/regsync/config.yaml sources) - used to
+# decide which chart-values image stanzas the workload actually pulls.
+regsync_repos_file="$TMPDIR/regsync_repos.txt"
+: >"$regsync_repos_file"
+repo_root=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
+if [[ -f "$repo_root/zot/regsync/config.yaml" ]]; then
+  yq -r '.sync[]? | .source' "$repo_root/zot/regsync/config.yaml" 2>/dev/null \
+    | while read -r src; do
+        [[ -z "$src" ]] && continue
+        n=$(normalize_for_dedup "$src"); echo "${n%:*}"
+      done | sort -u > "$regsync_repos_file"
+fi
 
 # ------------------------------------------- direct image refs in manifests --
 
@@ -205,7 +296,7 @@ for f in $files; do
   content=$(git show "$HEAD_SHA:$f" 2>/dev/null) || continue
 
   # plain `image:` keys anywhere in the changed manifests
-  direct=$(echo "$content" | yq -N -r '[.. | select(has("image")) | .image] | .[]' 2>/dev/null | grep -v '^$' || true)
+  direct=$(echo "$content" | extract_image_refs)
 
   # ---- kustomization.yaml overlays ----
   if [[ "$(basename "$f")" == kustomization.yaml || "$(basename "$f")" == kustomization.yml ]]; then
@@ -213,7 +304,7 @@ for f in $files; do
     kustom_imgs=""
     if [[ -n "$WORKTREE" ]]; then
       if rendered=$("${KUSTOMIZE[@]}" "$WORKTREE/$kdir" 2>"$TMPDIR/kustomize.err"); then
-        kustom_imgs=$(echo "$rendered" | yq -N -r '[.. | select(has("image")) | .image] | .[]' 2>/dev/null | grep -v '^$' || true)
+        kustom_imgs=$(echo "$rendered" | extract_image_refs)
       else
         echo "  WARNING: kustomize build failed for $kdir:" >&2
         sed 's/^/    /' "$TMPDIR/kustomize.err" >&2
@@ -243,19 +334,52 @@ for f in $files; do
       echo "$c" | jq -r '.values // ""' > "$TMPDIR/values.yaml"
       echo "  resolving helm chart $chart ($ver) from $repo_url [$f]" >&2
       helm repo add pvprcheck "$repo_url" --force-update >/dev/null 2>&1
+      render_ok=1
       if ! helm template pvprcheck "pvprcheck/$chart" --version "$ver" \
              -f "$TMPDIR/values.yaml" > "$TMPDIR/rendered.yaml" 2>"$TMPDIR/helm.err"; then
+        render_ok=0
         echo "    WARNING: helm template failed; falling back to chart defaults:" >&2
         sed 's/^/    /' "$TMPDIR/helm.err" >&2
       fi
-      rendered_imgs=$(yq -N -r '[.. | select(has("image")) | .image] | .[]' "$TMPDIR/rendered.yaml" 2>/dev/null | grep -v '^$' || true)
+      rendered_imgs=$(extract_image_refs "$TMPDIR/rendered.yaml")
+      if (( ! render_ok )) && [[ -z "$rendered_imgs" ]]; then
+        # Rendering failed (e.g. stale chart index) and nothing could be
+        # extracted -> we cannot verify caching. Never claim MERGEABLE on
+        # empty output; bail out as a tooling error instead.
+        echo "ERROR: helm template failed for $chart $ver and no images could be extracted; cannot verify image caching (try 'helm repo update')." >&2
+        exit 2
+      fi
       direct="$direct"$'\n'"$rendered_imgs"
       echo "  checking helm chart images: $(echo "$rendered_imgs" | sort -u | tr '\n' ' ')"
+      # ---- image refs declared in the chart's values defaults ----
+      # Some charts declare images in values.yaml that are NOT rendered into
+      # templates: the chart's workload deploys them at runtime (e.g. longhorn's
+      # CSI sidecars, engine and instance-manager, created by longhorn-manager).
+      # A chart bump can change those tags invisibly to the template scan, so
+      # merge the PR's valuesContent over the chart defaults (helm merge
+      # semantics) and extract repository/tag stanzas.
+      rm -rf "$TMPDIR/charts/$chart"
+      if helm pull pvprcheck/"$chart" --version "$ver" --untar --untardir "$TMPDIR/charts" >/dev/null 2>&1; then
+        cvf="$TMPDIR/charts/$chart/values.yaml"
+        if [[ -f "$cvf" ]]; then
+          merged_values=$(yq eval-all '. as $item ireduce ({}; . * $item)' "$cvf" "$TMPDIR/values.yaml" 2>/dev/null)
+          [[ -n "$merged_values" ]] && echo "$merged_values" | extract_values_images >> "$values_images_file"
+        elif [[ -s "$TMPDIR/values.yaml" ]]; then
+          extract_values_images < "$TMPDIR/values.yaml" >> "$values_images_file"
+        fi
+      else
+        echo "    WARNING: helm pull failed for $chart $ver; chart values defaults not scanned" >&2
+      fi
       # show what currently runs in the target namespace (context only)
       tns=$(echo "$content" | yq -N -r 'select(.kind=="HelmChart") | .spec.targetNamespace // "kube-system"' 2>/dev/null | head -1)
       cur=$(kubectl get pods -n "$tns" -o json 2>/dev/null \
              | jq -r '.items[].spec.containers[].image' | sort -u | tr '\n' ' ')
       [[ -n "$cur" ]] && echo "  current images in namespace $tns: $cur" >&2
+      # repos currently running in the target namespace: a signal for which
+      # chart-values images the workload actually deploys
+      for cimg in $cur; do
+        [[ -n "$cimg" ]] && { n=$(normalize_for_dedup "$cimg"); echo "${n%:*}"; } >> "$running_repos_file"
+      done
     done <<< "$charts"
   fi
 
@@ -265,7 +389,34 @@ for f in $files; do
 done
 
 images=$(sort -u "$images_file" | grep -v '^$' || true)
-if [[ -z "$images" ]]; then
+
+# canonical forms of the manifest/rendered image set, used to dedupe the
+# chart-values refs collected above
+main_norms="$TMPDIR/main_norms.txt"
+: >"$main_norms"
+while read -r img; do
+  [[ -n "$img" ]] && normalize_for_dedup "$img" >> "$main_norms"
+done <<< "$images"
+
+# chart-values refs not already covered by the rendered/manifest scan, and
+# only those the workload actually pulls (repo mirrored per regsync config or
+# currently running in the target namespace). This skips optional components
+# a chart declares but never deploys (e.g. Thanos in kube-prometheus-stack
+# unless object storage is enabled), which would be false merge blockers.
+values_images=""
+if [[ -s "$values_images_file" ]]; then
+  while read -r img; do
+    [[ -z "$img" ]] && continue
+    n=$(normalize_for_dedup "$img")
+    grep -Fxq "$n" "$main_norms" && continue
+    repo="${n%:*}"
+    if grep -Fxq "$repo" "$regsync_repos_file" || grep -Fxq "$repo" "$running_repos_file"; then
+      values_images+="$img"$'\n'
+    fi
+  done < <(sort -u "$values_images_file")
+fi
+
+if [[ -z "$images" && -z "$values_images" ]]; then
   echo "  No container images found in the changed YAML. MERGEABLE (nothing to cache)."
   exit 0
 fi
@@ -279,48 +430,17 @@ echo "Checking mirror $MIRROR (arches: $ARCHES) ..."
 missing=0
 checked=0
 while read -r img; do
-  req_arches=$(required_arches "$img")
-  if [[ "$req_arches" == "skip" ]]; then
-    echo "  SKIP     $img  (never mirrored by design -> excluded from merge check)"
-    continue
-  fi
-  mapfile -t candidates < <(mirror_candidates "$img")
-  checked=$((checked+1))
-  found="" tried="" best_hit="" best_missing=999 best_missing_list=""
-  for cand in "${candidates[@]}"; do
-    arch_missing=()
-    for arch in $req_arches; do
-      if ! regctl manifest head --platform "$arch" "$cand" >/dev/null 2>&1; then
-        arch_missing+=("$arch")
-      fi
-    done
-    if [[ ${#arch_missing[@]} -eq 0 ]]; then
-      found="$cand"
-      break
-    fi
-    tried="$tried $cand"
-    if (( ${#arch_missing[@]} < best_missing )); then
-      best_missing=${#arch_missing[@]}
-      best_hit="$cand"
-      best_missing_list="${arch_missing[*]}"
-    fi
-  done
-  if [[ -n "$found" ]]; then
-    if [[ "$req_arches" != "$ARCHES" ]]; then
-      echo "  OK       $img  ->  $found  [arch policy: $req_arches]"
-    else
-      echo "  OK       $img  ->  $found"
-    fi
-  else
-    missing=$((missing+1))
-    echo "  MISSING  $img"
-    echo "           -> $best_hit  [missing: $best_missing_list]"
-    for cand in $tried; do
-      [[ "$cand" == "$best_hit" ]] && continue
-      echo "           (also tried $cand)"
-    done
-  fi
+  [[ -n "$img" ]] && check_image "$img"
 done <<< "$images"
+
+if [[ -n "$values_images" ]]; then
+  echo
+  echo "Chart values image defaults (declared in the chart's values.yaml, deployed at"
+  echo "runtime by its workload - not rendered into templates):"
+  while read -r img; do
+    [[ -n "$img" ]] && check_image "$img"
+  done <<< "$values_images"
+fi
 
 echo
 if [[ $missing -gt 0 ]]; then
