@@ -54,7 +54,9 @@ spec:
                   key: password
             - name: REDIS_HOSTNAME
               value: immich-redis
-            - name: IMMICH_MACHINE_LEARNING_URL
+            # renamed in v4 (old name still works in v4 but logs a warning)
+            # https://immich.app/blog/v4-migration#system-config-and-environment-variables
+            - name: IMMICH_CONFIG_MACHINE_LEARNING_URLS
               value: http://immich-machine-learning:3003
           startupProbe:
             periodSeconds: 10
@@ -73,6 +75,10 @@ spec:
           volumeMounts:
             - name: library
               mountPath: /usr/src/app/upload
+            # v4 wants /cache mounted on fast local storage (ephemeral, e.g. reverse
+            # geocoding data) https://immich.app/blog/v4-migration#cache-directory
+            - name: cache
+              mountPath: /cache
           ports:
             - name: http
               containerPort: 2283
@@ -84,6 +90,11 @@ spec:
         - name: library
           hostPath:
             path: /home/immich/immich-library
+            type: Directory
+        # server cache on pi2 SSD, needs to exist on the host (see immich/README.md)
+        - name: cache
+          hostPath:
+            path: /home/immich/immich-server-cache
             type: Directory
 ---
 apiVersion: v1

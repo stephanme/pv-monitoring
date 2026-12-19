@@ -5,7 +5,7 @@ namespace: immich
 
 images:
 - name: ghcr.io/immich-app/immich-machine-learning
-  newTag: v3.4.3-rocm
+  newTag: v4.0.0-rocm
 
 labels:
   - pairs:

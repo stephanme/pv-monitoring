@@ -13,6 +13,8 @@
 - owned by `immich` user on pi2
 - photos shared additionally via samba
 - backup with kopia
+- server cache (v4+): `/home/immich/immich-server-cache` on pi2 SSD, ephemeral
+  (create with `mkdir -p /home/immich/immich-server-cache && chown 1001:1001 /home/immich/immich-server-cache`)
 
 ### Redis
 
