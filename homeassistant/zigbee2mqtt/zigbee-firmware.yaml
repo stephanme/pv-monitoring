@@ -1,6 +1,9 @@
 ---
 # Only needed for updating the zigbee firmware.
-# https://github.com/git-developer/ti-cc-tool
+# Flashed with https://github.com/JelmerT/cc2538-bsl
+# The image ghcr.io/jelmert/cc2538-bsl only publishes the mutable tag "main".
+# Its entrypoint (/usr/local/bin/run) downloads FIRMWARE_URL, unzips it 
+# and writes the single firmware file it contains.
 #
 # 1. delete any completed zigbee-firmware job
 # 2. update FIRMWARE_URL
@@ -25,13 +28,15 @@ spec:
         app: zigbee-firmware
     spec:
       containers:
-        - name: ti-cc-tool
-          image: ckware/ti-cc-tool
+        - name: cc2538-bsl
+          image: ghcr.io/jelmert/cc2538-bsl:main
+          # mutable "main" tag: always pull the current image at flash time
+          imagePullPolicy: Always
           securityContext:
             privileged: true
           env:
             - name: FIRMWARE_URL
-              value: https://github.com/Koenkk/Z-Stack-firmware/raw/master/coordinator/Z-Stack_3.x.0/bin/CC1352P2_CC2652P_launchpad_coordinator_20221226.zip
+              value: https://github.com/Koenkk/Z-Stack-firmware/releases/download/Z-Stack_3.x.0_coordinator_20250321/CC1352P2_CC2652P_launchpad_coordinator_20250321.zip
           command:
             - /usr/local/bin/run
             - -ewv

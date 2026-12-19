@@ -7,8 +7,8 @@ images:
 - name: koenkk/zigbee2mqtt
   newTag: "2.14.4"
 
-# ckware/ti-cc-tool (zigbee firmware job) is intentionally not listed: it is
-# deployed untagged (:latest) and is not meant to be pinned
+# ghcr.io/jelmert/cc2538-bsl (zigbee firmware job) is intentionally not listed:
+# the image only has a mutable "main" tag and is not meant to be pinned
 
 resources:
 - deployment.yaml
