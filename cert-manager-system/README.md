@@ -45,12 +45,21 @@ metadata:
   name: immich-stephanme-de   # in the app's namespace
 spec:
   secretName: immich-stephanme-de
+  privateKey:
+    algorithm: ECDSA   # P-384: cert-manager v1.22+ default curve
   issuerRef:
     name: letsencrypt-prod
     kind: ClusterIssuer
   dnsNames:
     - immich.stephanme.de
 ```
+
+All Certificates request `privateKey.algorithm: ECDSA`: Let's Encrypt
+recommends 384-bit ECDSA (their ECDSA roots/intermediates are 384-bit),
+and cert-manager v1.22+ defaults the curve to P-384 when `size` is
+omitted. Existing RSA-2048 secrets are rotated to ECDSA when the
+`privateKey` spec changes — that counts against LE's duplicate-certificate
+rate limit (5 per name per 7 days), so apply once, not repeatedly.
 
 and reference `secretName` from that namespace's IngressRoute `tls.secretName`.
 Start new certificates against `letsencrypt-staging` first, then switch the

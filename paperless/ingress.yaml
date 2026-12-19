@@ -22,6 +22,9 @@ metadata:
   namespace: paperless
 spec:
   secretName: paperless-stephanme-de
+  # ECDSA P-384 (cert-manager v1.22+ default curve; LE recommends 384-bit ECDSA)
+  privateKey:
+    algorithm: ECDSA
   issuerRef:
     name: letsencrypt-prod
     kind: ClusterIssuer
