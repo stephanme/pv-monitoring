@@ -14,14 +14,17 @@ spec:
     storageClass: longhorn
 
   # check immich doc before updating, update regsync config as well
-  imageName: ghcr.io/tensorchord/cloudnative-vectorchord:18.6-1.1.1
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-standard-trixie
 
   postgresql:
     shared_preload_libraries:
       - "vchord.so"
 
-  # extensions are managed declaratively via the immich-database-app Database CR
-  # see database-app.yaml
+    # This extension is loaded via the Database CRD at database-app.yaml
+    extensions:
+      - name: vchord
+        image:
+          reference: ghcr.io/pgsty/cnpg/vchord:1.5.0-18
 
   monitoring:
     enablePodMonitor: true

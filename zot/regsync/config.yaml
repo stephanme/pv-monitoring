@@ -459,6 +459,7 @@ sync:
       allow:
         - "202\\d\\.\\d+\\.\\d+"
       deny:
+        - "2026\\.12\\.3"
         - "2026\\.12\\.2"
         - "2026\\.12\\.1"
         - "2026\\.12\\.0"
@@ -541,17 +542,24 @@ sync:
       deny:
         - "v4\\.0\\.0"
         - "v[0-3]\\..*"
-  - source: ghcr.io/tensorchord/cloudnative-vectorchord
-    target: registry.fritz.box/ghcr.io/tensorchord/cloudnative-vectorchord
+  - source: ghcr.io/cloudnative-pg/postgresql
+    target: registry.fritz.box/ghcr.io/cloudnative-pg/postgresql
     type: repository
     platforms: *x-platforms
     tags:
       allow: # fixed version, see immich docs
-        - "18\\.6-1\\.1\\.1"
-        - "16\\.15-1\\.1\\.1"
+        - "18\\.7-standard-trixie"
       deny:
-        - "18\\.6-1\\.1\\.1"
-        - "16\\.15-1\\.1\\.1"
+        - "18\\.7-standard-trixie"
+  - source: ghcr.io/pgsty/cnpg/vchord
+    target: registry.fritz.box/ghcr.io/pgsty/cnpg/vchord
+    type: repository
+    platforms: *x-platforms
+    tags:
+      allow: # fixed version, see immich docs
+        - "1\\.5\\.0-18"
+      deny:
+        - "1\\.5\\.0-18"
   - source: ghcr.io/open-webui/open-webui
     target: registry.fritz.box/ghcr.io/open-webui/open-webui
     type: repository
