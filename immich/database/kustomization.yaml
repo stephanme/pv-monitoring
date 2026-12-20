@@ -13,3 +13,4 @@ labels:
 resources:
 - database.yaml
 - database-app.yaml
+- podmonitor.yaml

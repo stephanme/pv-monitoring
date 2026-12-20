@@ -1,0 +1,18 @@
+# Manual replacement for the deprecated spec.monitoring.enablePodMonitor
+# (deprecated in CNPG 1.26, see cloudnative-pg/cloudnative-pg#8075).
+# The name must NOT equal the Cluster name: with the field disabled the
+# operator deletes any PodMonitor named after the cluster.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: immich-database-metrics
+  labels:
+    release: prometheus # selected by the kube-prometheus-stack Prometheus CR
+spec:
+  namespaceSelector: {}
+  selector:
+    matchLabels:
+      cnpg.io/cluster: immich-database
+      cnpg.io/podRole: instance
+  podMetricsEndpoints:
+    - port: metrics
