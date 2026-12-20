@@ -14,7 +14,7 @@ spec:
     storageClass: longhorn
 
   # check immich doc before updating, update regsync config as well
-  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-standard-trixie
+  imageName: ghcr.io/cloudnative-pg/postgresql:19.0-standard-trixie
 
   postgresql:
     shared_preload_libraries:
@@ -24,4 +24,4 @@ spec:
     extensions:
       - name: vchord
         image:
-          reference: ghcr.io/pgsty/cnpg/vchord:1.5.0-18
+          reference: ghcr.io/pgsty/cnpg/vchord:1.5.0-19

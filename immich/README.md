@@ -32,6 +32,24 @@ How to access DB:
 - ssh into `immich-database-1` pod
 - `psql app`
 
+Major version upgrades (CNPG runs `pg_upgrade --link` offline; DB and immich
+are down for a few minutes):
+
+- change the major in `imageName` **together with** the vchord extension
+  image — `-18`/`-19` must switch in sync, each only loads on its major
+- before: scale immich-server to 0 replicas, snapshot the Longhorn volume
+  behind PVC `immich-database-1` (no barman/PITR here — the snapshot is the
+  rollback path if the upgraded cluster misbehaves)
+- watch the `immich-database-1-major-upgrade` job; on failure revert both
+  image references (operator deletes the failed job, data untouched)
+- after db is up again, run these statements: 
+  - `ALTER EXTENSION vchord UPDATE;` - update extension
+  - `REINDEX INDEX CONCURRENTLY clip_index;`
+  - `REINDEX INDEX CONCURRENTLY face_index;`
+  - `ANALYZE;` - in db `app` (pg_upgrade drops statistics)
+- scale immich-server back up
+- see https://cloudnative-pg.github.io/docs/1.31/postgres_upgrades
+
 ### Immich Server
 
 - assigned to pi2 so that `immich-library` can be accessed as `hostPath`
