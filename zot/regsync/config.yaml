@@ -96,6 +96,7 @@ sync:
         - "\\d+\\.\\d+\\.\\d+-distroless"
         - "\\d+\\.\\d+\\.\\d+-security-\\d+-distroless"
       deny:
+        - "13\\.4\\.1-distroless"
         - "13\\.4\\.0-distroless"
         - "13\\.[0-3]\\..*"
         - "1[0-2]\\.\\d+\\..*"
@@ -503,6 +504,7 @@ sync:
       allow:
         - "v\\d+\\.\\d+\\.\\d+"
       deny:
+        - "v0\\.47\\.0"
         - "v0\\.46\\.0"
         - "v0\\.4[0-5]\\.\\d+"
         - "v0\\.[1-3]\\d\\.\\d+"
@@ -529,6 +531,7 @@ sync:
       allow:
         - "v\\d+\\.\\d+\\.\\d+-rknn"
       deny:
+        - "v4\\.0\\.1-rknn"
         - "v4\\.0\\.0-rknn"
         - "v[0-3]\\..*"
   - source: ghcr.io/immich-app/immich-server
@@ -540,6 +543,7 @@ sync:
       allow:
         - "v\\d+\\.\\d+\\.\\d+"
       deny:
+        - "v4\\.0\\.1"
         - "v4\\.0\\.0"
         - "v[0-3]\\..*"
   - source: ghcr.io/cloudnative-pg/postgresql
@@ -550,6 +554,7 @@ sync:
       allow: # fixed version, see immich docs
         - "19\\.0-standard-trixie"
       deny:
+        - "18\\.7-standard-trixie"
         - "19\\.0-standard-trixie"
   - source: ghcr.io/pgsty/cnpg/vchord
     target: registry.fritz.box/ghcr.io/pgsty/cnpg/vchord
@@ -559,6 +564,7 @@ sync:
       allow: # fixed version, see immich docs
         - "1\\.5\\.0-19"
       deny:
+        - "1\\.5\\.0-18"
         - "1\\.5\\.0-19"
   - source: ghcr.io/open-webui/open-webui
     target: registry.fritz.box/ghcr.io/open-webui/open-webui
@@ -598,6 +604,7 @@ sync:
       allow:
         - "\\d+\\.\\d+\\.\\d+"
       deny:
+        - "3\\.6\\.3"
         - "3\\.6\\.2"
         - "3\\.6\\.1"
         - "3\\.6\\.0"
