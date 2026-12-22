@@ -5,7 +5,7 @@ namespace: immich
 
 images:
 - name: ghcr.io/immich-app/immich-server
-  newTag: v4.0.0
+  newTag: v4.0.1
 
 labels:
   - pairs:
