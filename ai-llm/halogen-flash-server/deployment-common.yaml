@@ -1,0 +1,106 @@
+# The pod spec both halogen-flash-server Deployments share, patched onto each
+# of them by kustomization.yaml. Strategic merge keeps the model-specific
+# pieces in deployment.yaml: containers, env, volumeMounts and volumes merge
+# by name, so each Deployment's HALOGEN_CHECKPOINT, memory request and models
+# hostPath survive alongside what is set here.
+#
+# The identity header below is a placeholder: the kustomization `patches`
+# entry targets kind: Deployment and applies this file to every Deployment in
+# the build, whatever the name says (a wrong name here would only matter if
+# the target were dropped — kustomize then fails with "no matches").
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: halogen-flash-server
+spec:
+  # start manually with `kubectl scale deployment halogen-qwen38-flash-next --replicas=1`
+  # (or halogen-qwen4-35b-a3b); only one model runs at a time
+  replicas: 0
+  revisionHistoryLimit: 0
+  strategy:
+    type: Recreate
+  template:
+    spec:
+      # pinned to the node with the Strix Halo GPU and the model files;
+      # pc02 is a temporary agent node, so the pod stays Pending while it
+      # is not joined (see README.md)
+      nodeSelector:
+        kubernetes.io/hostname: pc02
+      enableServiceLinks: false
+      # load-bearing for the ROCm runtime: without the host IPC namespace the
+      # GPU runtime dies during startup and no shm_size substitutes (upstream
+      # docker-compose.yml)
+      hostIPC: true
+      # the engine writes the last conversation's cache rows on SIGTERM;
+      # upstream asks for a 60 s grace period
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: halogen-flash-server
+          # tag pinned in kustomization.yaml
+          image: ghcr.io/peonist-ai/halogen-flash-server
+          securityContext:
+            privileged: true # Grants /dev/kfd, /dev/dri, and memlock access in k3s
+          ports:
+            - name: http
+              containerPort: 8731
+              protocol: TCP
+          env:
+            # the image ships HALOGEN_TOKENIZER=/tokenizer and the rest of
+            # its shipped defaults (ctx, prefill chunk, prompt cache, tuned
+            # GEMM plan); override only what the run actually changes
+            # request defaults for clients that send none
+            - name: HALOGEN_TEMPERATURE
+              value: "1.0"
+            - name: HALOGEN_TOP_P
+              value: "0.95"
+            - name: HALOGEN_TOP_K
+              value: "20"
+          resources:
+            requests:
+              # GPU-bound workload; the CPU only runs tokenization and the
+              # serving glue. No limit, so inference is never throttled — the
+              # request only guides scheduling on the dedicated node.
+              cpu: 100m
+          # the API only binds once the engine answered its PONG (cold load
+          # takes minutes), so readiness is a check on the pair; /health
+          # waits up to 30 s for the engine, hence the 35 s probe timeouts
+          # (the same figure the upstream healthcheck uses). The startup
+          # probe allows 20 min, as in the upstream compose file.
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 15
+            timeoutSeconds: 35
+            failureThreshold: 80
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 35
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 60
+            timeoutSeconds: 35
+            failureThreshold: 5
+          volumeMounts:
+            - name: models
+              mountPath: /models
+              readOnly: true
+            - name: kfd
+              mountPath: /dev/kfd
+            - name: dri
+              mountPath: /dev/dri
+      volumes:
+        # the model directory itself is mounted per Deployment (see
+        # deployment.yaml); the GPU device nodes are the same for both
+        - name: kfd
+          hostPath:
+            path: /dev/kfd
+        - name: dri
+          hostPath:
+            path: /dev/dri

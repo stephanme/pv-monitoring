@@ -1,0 +1,23 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: ai-llm
+
+images:
+- name: ghcr.io/peonist-ai/halogen-flash-server
+  newTag: 0.24.2
+
+labels:
+  - pairs:
+      app.kubernetes.io/name: halogen-flash-server
+    includeSelectors: true
+
+resources:
+- deployment.yaml
+- ingress.yaml
+
+# the pod spec both halogen-flash-server Deployments share
+patches:
+  - path: deployment-common.yaml
+    target:
+      kind: Deployment

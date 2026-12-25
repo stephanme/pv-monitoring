@@ -19,3 +19,4 @@ $scriptdir/default/deploy.sh
 $scriptdir/cnpg-system/deploy.sh
 $scriptdir/immich/deploy.sh
 $scriptdir/ai/deploy.sh
+$scriptdir/ai-llm/deploy.sh

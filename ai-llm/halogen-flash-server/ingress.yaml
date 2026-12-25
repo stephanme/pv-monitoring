@@ -1,0 +1,19 @@
+# http://halogen.fritz.box — plain http, LAN name (dnsmasq entry in
+# kube-system/dnsmasq/dnsmasq.conf, the same MetalLB Traefik VIP as the other
+# *.fritz.box services). The API has no auth by design (HALOGEN_API_KEY is an
+# upstream opt-in); it is LAN-only like the other fritz.box services.
+# To be replaced by litellm.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: halogen-flash-server
+  namespace: ai-llm
+spec:
+  entryPoints:
+    - web
+  routes:
+    - kind: Rule
+      match: Host(`halogen.fritz.box`)
+      services:
+        - name: halogen-flash-server
+          port: 8731

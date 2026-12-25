@@ -1,0 +1,92 @@
+# halogen-flash-server serving two Qwen checkpoints on pc02's AMD Strix Halo
+# iGPU (gfx1151): halogen-qwen38-flash-next and halogen-qwen4-35b-a3b.
+# OpenAI-compatible API on 8731, exposed as http://halogen.fritz.box
+# (see ingress.yaml). One container runs the image's default mode "all": the
+# engine binds 127.0.0.1:8730 inside the pod (its token protocol has no auth,
+# so it is never published) and the API binds all interfaces on 8731.
+#
+# Each Deployment below carries only what is model-specific — name,
+# HALOGEN_CHECKPOINT, memory request and model hostPath; the pod spec the two
+# share (GPU plumbing, probes, image, request defaults) lives once in
+# deployment-common.yaml, which kustomization.yaml patches onto both.
+# Both also share the app.kubernetes.io/name label injected by the labels
+# transformer, so the Service routes to whichever model is scaled up — only
+# one is meant to run at a time.
+kind: Deployment
+apiVersion: apps/v1
+metadata:
+  name: halogen-qwen38-flash-next
+spec:
+  selector:
+    matchLabels:
+  template:
+    metadata:
+      labels:
+    spec:
+      containers:
+        - name: halogen-flash-server
+          env:
+            - name: HALOGEN_CHECKPOINT
+              value: /models/qwen38-flash-next-v2.hgn
+          resources:
+            requests:
+              # ~100 GiB pinned weights + KV pool + working memory. No memory
+              # limit on purpose: the engine pins large regions and a cgroup
+              # limit would OOM-kill it mid-load. See start-up logs.
+              memory: 100Gi
+      volumes:
+        # the lemonade model dir on the host (what ~/models/halogen-qwen3.8-flash-next
+        # symlinks to): checkpoint, ngram lookup table, draft heads and vision
+        # tower beside it — the engine finds the companions by filename
+        - name: models
+          hostPath:
+            path: /var/lib/lemonade/user-models/halogen-qwen3.8-flash-next
+            type: Directory
+---
+kind: Deployment
+apiVersion: apps/v1
+metadata:
+  name: halogen-qwen4-35b-a3b
+spec:
+  selector:
+    matchLabels:
+  template:
+    metadata:
+      labels:
+    spec:
+      containers:
+        - name: halogen-flash-server
+          env:
+            - name: HALOGEN_CHECKPOINT
+              value: /models/qwen4-35b-a3b-ht4.hgn
+            - name: HALOGEN_VISION_TOWER
+              value: "1"
+          resources:
+            requests:
+              # ~18 GiB pinned weights + KV pool + working memory. No memory
+              # limit on purpose: the engine pins large regions and a cgroup
+              # limit would OOM-kill it mid-load. See start-up logs.
+              memory: 40Gi
+      volumes:
+        # the lemonade model dir on the host (what ~/models/halogen-qwen4-35b-a3b
+        # symlinks to): checkpoint, ngram lookup table, draft heads and vision
+        # tower beside it — the engine finds the companions by filename
+        - name: models
+          hostPath:
+            path: /var/lib/lemonade/user-models/halogen-qwen4-35b-a3b
+            type: Directory
+---
+# Service for all halogen-flash-server deployments
+# assumes that only one is running, to be replaced by litellm
+apiVersion: v1
+kind: Service
+metadata:
+  name: halogen-flash-server
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 8731
+      targetPort: http
+      protocol: TCP
+  selector:
