@@ -1,4 +1,6 @@
 ---
+# Music Assistant: http on music-assistant.fritz.box (kept, LAN clients), https on
+# music-assistant.stephanme.de. 
 apiVersion: traefik.io/v1alpha1
 kind: IngressRoute
 metadata:
@@ -12,3 +14,47 @@ spec:
     services:
     - name: music-assistant-server
       port: web
+---
+# 301 redirect http:// -> https for the stephanme.de name (LAN clients)
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: music-assistant-https-redirect
+spec:
+  redirectScheme:
+    scheme: https
+    permanent: true
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: music-assistant-http-redirect
+spec:
+  entryPoints:
+    - web
+  routes:
+  - kind: Rule
+    match: Host(`music-assistant.stephanme.de`)
+    middlewares:
+    - name: music-assistant-https-redirect
+    services:
+    # never reached, a redirect middleware short-circuits the route
+    - name: music-assistant-server
+      port: web
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: music-assistant-server-tls
+spec:
+  entryPoints:
+    - websecure
+  routes:
+  - kind: Rule
+    match: Host(`music-assistant.stephanme.de`)
+    services:
+    - name: music-assistant-server
+      port: web
+  tls:
+    secretName: homeassistant-stephanme-de
+
