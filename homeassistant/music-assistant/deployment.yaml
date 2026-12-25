@@ -24,9 +24,9 @@ spec:
             - name: devices
               containerPort: 8097
               hostPort: 8097
-            - name: squeezelite
-              containerPort: 3483
-              hostPort: 3483
+            - name: sendspin
+              containerPort: 8927
+              hostPort: 8927
           volumeMounts:
             - name: data-storage
               mountPath: /data
