@@ -1,0 +1,7 @@
+#!/bin/sh
+# Gate for the k3s-agent shutdown hooks: exit 0 only while the system is going
+# down (poweroff or reboot). Plain "systemctl stop/restart k3s-agent" - e.g.
+# the system-upgrade k3s-agent plan - leaves the system in state "running",
+# so the hooks do nothing and the upgrade flow is untouched.
+state=$(systemctl is-system-running 2>/dev/null) || true
+[ "$state" = "stopping" ]
