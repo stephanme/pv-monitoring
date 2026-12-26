@@ -13,27 +13,26 @@ kind: ClusterRole
 metadata:
   name: agent-node-cleanup
 rules:
-  # cordon (patch) and delete the node object
+  # delete the node object
   - apiGroups: [""]
     resources: ["nodes"]
-    verbs: ["get", "list", "patch", "delete"]
-  # delete the Longhorn node CR (nodes.longhorn.io in longhorn-system) on
-  # shutdown so LonghornNodeDown does not fire for the diskless agent node;
-  # safe because such nodes have no disks/replicas, and Longhorn's node
-  # controller removes the CR finalizer once this SA deletes it
+    verbs: ["get", "list", "delete"]
+  # patch allowScheduling + delete the Longhorn node CR (nodes.longhorn.io in
+  # longhorn-system) on shutdown so LonghornNodeDown does not fire for the
+  # diskless agent node. Longhorn's admission webhook only accepts the deletion
+  # once scheduling is disabled, the k8s node is gone (Ready reason
+  # KubernetesNodeGone/ManagerPodMissing) and no replicas/engines remain -
+  # pc02 has no disks, so those hold by construction
   - apiGroups: ["longhorn.io"]
     resources: ["nodes"]
-    verbs: ["get", "list", "delete"]
-  # drain: list pods, consult PDBs, evict (delete as fallback, e.g. for --force)
-  - apiGroups: [""]
-    resources: ["pods"]
-    verbs: ["get", "list", "delete"]
-  - apiGroups: [""]
-    resources: ["pods/eviction"]
-    verbs: ["create"]
-  - apiGroups: ["policy"]
-    resources: ["poddisruptionbudgets"]
+    verbs: ["get", "list", "patch", "delete"]
+  # pc02-scale0: find deployments pinned to the agent node and scale them down
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
     verbs: ["get", "list"]
+  - apiGroups: ["apps"]
+    resources: ["deployments/scale"]
+    verbs: ["get", "patch", "update"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

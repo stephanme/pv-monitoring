@@ -1,7 +1,7 @@
 #!/bin/sh
-# k3s-agent ExecStopPost hook: k3s is fully stopped, so neither the kubelet nor
-# the local longhorn-manager can re-register anything - now it is safe to delete
-# this node's cluster objects.
+# k3s-agent ExecStopPost hook #2 (runs after pc02-scale0): k3s is fully stopped,
+# so neither the kubelet nor the local longhorn-manager can re-register anything -
+# now it is safe to delete this node's cluster objects.
 # Result: no NotReady window, no KubeNodeNotReady / TargetDown / LonghornNodeDown
 # alerts, and the k3s-agent UpgradePlan no longer stalls on the node while it is
 # off. Never fails, so the unit can never block poweroff.
@@ -10,11 +10,43 @@
 NODE=pc02
 export KUBECONFIG=/root/.kube/agent-node-cleanup.kubeconfig
 
-/usr/local/bin/kubectl delete node "$NODE" --ignore-not-found || true
-# Longhorn node CR: pc02 is a diskless Longhorn node (no replicas, workloads on
-# it only mount volumes), so Longhorn's node controller removes the finalizer
-# and the CR stays away until longhorn-manager re-registers the node on boot.
-# Without this, longhorn_node_count_total still counts pc02 offline and
-# LonghornNodeDown fires after 5 minutes.
-/usr/local/bin/kubectl -n longhorn-system delete nodes.longhorn.io "$NODE" --ignore-not-found || true
+# Guard rails that matter at poweroff:
+#  - --wait=false: kubectl delete node defaults to WAITING until the node AND
+#    its pods are really gone, polling via WATCH - which this minimal token
+#    cannot do (RBAC has no watch on nodes) and the API is going away anyway.
+#    Without it the hook hung until the unit timeout and every later command
+#    in this script silently never ran (this is what kept LonghornNodeDown
+#    firing even after the fix).
+#  - --request-timeout + timeout: hard bounds so a dying network can never
+#    block poweroff or leave a kubectl running after the unit stopped.
+KUBECTL="timeout -k 5 30 /usr/local/bin/kubectl"
+OPTS="--wait=false --request-timeout=10s --ignore-not-found"
+
+echo "pc02-delnode: deleting k8s node and Longhorn node CR for $NODE"
+
+# The Longhorn admission webhook (longhorn-webhook-validator) rejects deletion
+# of the Longhorn node CR unless scheduling is disabled, the Ready condition is
+# false with reason KubernetesNodeGone/ManagerPodMissing, and no replicas or
+# engines run on the node - so follow its required order:
+# 1) disable Longhorn scheduling first (allowed while the node is still online)
+# (kubectl patch supports neither --wait nor --ignore-not-found - only the
+# global --request-timeout here)
+$KUBECTL -n longhorn-system patch nodes.longhorn.io "$NODE" \
+  --type=merge -p '{"spec":{"allowScheduling":false}}' --request-timeout=10s || true
+# 2) delete the k8s node first (Longhorn's documented order: the node controller
+#    on a surviving manager then flips the Longhorn node to reason
+#    KubernetesNodeGone within seconds, which is what the webhook waits for)
+$KUBECTL delete node "$NODE" $OPTS || true
+# 3) delete the Longhorn node CR with short bounded retries until the async
+#    condition flip above lands (usually the 2nd attempt); if it keeps being
+#    rejected because engines/replicas really are on pc02, leaving the CR is
+#    correct - volume work were interrupted and LonghornNodeDown should page.
+i=0
+while [ "$i" -lt 5 ]; do
+  if $KUBECTL -n longhorn-system delete nodes.longhorn.io "$NODE" $OPTS; then
+    break
+  fi
+  i=$((i + 1))
+  sleep 4
+done
 exit 0

@@ -1,0 +1,29 @@
+#!/bin/sh
+# k3s-agent ExecStopPost hook #1 (see cleanup.conf; systemd has no ExecStopPre,
+# so the "before deletion" steps run as the first entry of the ExecStopPost
+# list). Scales Deployments that are pinned to pc02 (nodeSelector
+# kubernetes.io/hostname=pc02) down to 0: k3s stopping has already terminated
+# the pods, so without this the Deployment controller keeps Pending replacements
+# around and KubeDeploymentReplicasMismatch / KubePodNotReady fire while the box
+# is off. Scale the deployments back up manually after powering pc02 on.
+# Never fails: if the API is unreachable, poweroff must continue regardless.
+/usr/local/bin/pc02-off-gate || exit 0
+
+NODE=pc02
+export KUBECONFIG=/root/.kube/agent-node-cleanup.kubeconfig
+# timeout + --request-timeout: the API is going away during poweroff, bound
+# every call (see pc02-delnode for the same pattern).
+KUBECTL="timeout -k 5 30 /usr/local/bin/kubectl"
+OPTS="--request-timeout=20s"
+
+# custom-columns renders the nodeSelector map as map[kubernetes.io/hostname:pc02],
+# so matching "hostname:<node>" anywhere on the line finds pinned deployments
+# whatever further selector keys they carry.
+$KUBECTL get deployments -A --no-headers $OPTS \
+  -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name,SEL:.spec.template.spec.nodeSelector |
+  awk -v node="$NODE" '$0 ~ "hostname:"node {print $1, $2}' |
+  while read -r ns name; do
+    echo "scaling pc02-pinned deployment $ns/$name to 0"
+    $KUBECTL -n "$ns" scale deployment "$name" --replicas=0 $OPTS || true
+  done
+exit 0

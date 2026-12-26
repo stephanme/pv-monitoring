@@ -68,7 +68,7 @@ chmod 0600 "$KUBECONFIG_OUT"
 # tar preserves modes: the kubeconfig keeps 0600, readable only by this user.
 staging='$HOME/.pc02-install-staging'
 tar -cf - -C "$scriptdir" \
-  pc02-off-gate pc02-drain pc02-delnode install-remote.sh \
+  pc02-off-gate pc02-scale0 pc02-delnode install-remote.sh \
   k3s-agent.service.d/cleanup.conf agent-node-cleanup.kubeconfig |
   ssh "$PC02_SSH" "rm -rf $staging && mkdir -p $staging && tar -xf - -C $staging"
 

@@ -8,13 +8,16 @@ stage="$1"
 install -d -m 0755 /etc/systemd/system/k3s-agent.service.d /root/.kube /usr/local/bin
 
 install -m 0755 \
-  "$stage/pc02-off-gate" "$stage/pc02-drain" "$stage/pc02-delnode" \
+  "$stage/pc02-off-gate" "$stage/pc02-scale0" "$stage/pc02-delnode" \
   /usr/local/bin/
 install -m 0644 "$stage/k3s-agent.service.d/cleanup.conf" \
   /etc/systemd/system/k3s-agent.service.d/cleanup.conf
 # root-only, mode 0600
 install -m 0600 "$stage/agent-node-cleanup.kubeconfig" \
   /root/.kube/agent-node-cleanup.kubeconfig
+# retire the legacy drain hook (the ExecStopPre directive never existed in
+# systemd, so it has never run; harmless either way)
+rm -f /usr/local/bin/pc02-drain
 
 # agent nodes don't ship kubectl; hooks call /usr/local/bin/kubectl
 if ! command -v kubectl >/dev/null 2>&1; then
@@ -25,7 +28,7 @@ fi
 
 # hooks apply at the next stop/start of the unit - no k3s-agent restart here
 systemctl daemon-reload
-systemctl show k3s-agent -p ExecStopPre -p ExecStopPost -p TimeoutStopSec
+systemctl show k3s-agent -p ExecStopPost -p TimeoutStopSec
 
 # smoke test, non-fatal: node object can legitimately be absent
 KUBECONFIG=/root/.kube/agent-node-cleanup.kubeconfig kubectl get node pc02 ||
