@@ -1,13 +1,20 @@
 #!/bin/sh
-# k3s-agent ExecStopPost hook: k3s is fully stopped, so the kubelet can no
-# longer re-register the Node object - now it is safe to delete it.
-# Result: no NotReady window, no KubeNodeNotReady / TargetDown alerts, and the
-# k3s-agent UpgradePlan no longer stalls on the node while it is off.
-# Never fails, so the unit can never block poweroff.
+# k3s-agent ExecStopPost hook: k3s is fully stopped, so neither the kubelet nor
+# the local longhorn-manager can re-register anything - now it is safe to delete
+# this node's cluster objects.
+# Result: no NotReady window, no KubeNodeNotReady / TargetDown / LonghornNodeDown
+# alerts, and the k3s-agent UpgradePlan no longer stalls on the node while it is
+# off. Never fails, so the unit can never block poweroff.
 /usr/local/bin/pc02-off-gate || exit 0
 
 NODE=pc02
 export KUBECONFIG=/root/.kube/agent-node-cleanup.kubeconfig
 
 /usr/local/bin/kubectl delete node "$NODE" --ignore-not-found || true
+# Longhorn node CR: pc02 is a diskless Longhorn node (no replicas, workloads on
+# it only mount volumes), so Longhorn's node controller removes the finalizer
+# and the CR stays away until longhorn-manager re-registers the node on boot.
+# Without this, longhorn_node_count_total still counts pc02 offline and
+# LonghornNodeDown fires after 5 minutes.
+/usr/local/bin/kubectl -n longhorn-system delete nodes.longhorn.io "$NODE" --ignore-not-found || true
 exit 0

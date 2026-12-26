@@ -17,6 +17,13 @@ rules:
   - apiGroups: [""]
     resources: ["nodes"]
     verbs: ["get", "list", "patch", "delete"]
+  # delete the Longhorn node CR (nodes.longhorn.io in longhorn-system) on
+  # shutdown so LonghornNodeDown does not fire for the diskless agent node;
+  # safe because such nodes have no disks/replicas, and Longhorn's node
+  # controller removes the CR finalizer once this SA deletes it
+  - apiGroups: ["longhorn.io"]
+    resources: ["nodes"]
+    verbs: ["get", "list", "delete"]
   # drain: list pods, consult PDBs, evict (delete as fallback, e.g. for --force)
   - apiGroups: [""]
     resources: ["pods"]

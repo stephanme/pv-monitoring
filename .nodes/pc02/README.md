@@ -6,13 +6,16 @@ power-off user (`ssh` → `sudo systemctl poweroff` or equivalent). `k3s-agent.s
 enabled, so the node re-registers itself when the box boots.
 
 Without cleanup, every power-off leaves the Node object NotReady → `KubeNodeNotReady`,
-`TargetDown` for pc02's kubelet/node-exporter targets, and the `k3s-agent` **UpgradePlan**
-stalls/fails on the next k3s bump (it selects all non-control-plane nodes).
+`TargetDown` for pc02's kubelet/node-exporter targets, `LonghornNodeDown` (pc02 is a diskless
+Longhorn node that Longhorn keeps counting while its CR lingers), and the `k3s-agent`
+**UpgradePlan** stalls/fails on the next k3s bump (it selects all non-control-plane nodes).
 
 These hooks make a power-off alert-free: cordon + drain, stop k3s, then **delete the Node
-object** — the kubelet is gone, so nothing re-registers it and the node simply does not exist
-while the box is off. Bring-up needs nothing: the enabled k3s-agent re-joins, NFD re-labels the
-node, DaemonSets schedule; scale the two pinned AI deployments back manually as usual.
+object and the Longhorn node CR** — the kubelet and the local longhorn-manager are gone, so
+nothing re-registers them and the node simply does not exist while the box is off. Bring-up
+needs nothing: the enabled k3s-agent re-joins, NFD re-labels the node, DaemonSets schedule,
+longhorn-manager re-registers the Longhorn node; scale the two pinned AI deployments back
+manually as usual.
 
 ## How it works (variant: trigger-agnostic systemd hooks)
 
@@ -25,7 +28,8 @@ systemctl poweroff (from HA over ssh)
  └─ k3s-agent stop
      ├─ ExecStopPre  = pc02-drain     # kubelet still alive → cordon + evict pods
      ├─ k3s SIGTERM                    # kubelet shutdownGracePeriod (30s/10s, kubelet-config)
-     └─ ExecStopPost = pc02-delnode   # kubelet gone → delete Node object (safe, nothing re-registers)
+     └─ ExecStopPost = pc02-delnode   # kubelet + longhorn-manager gone → delete Node object
+                                       # and Longhorn node CR (safe, nothing re-registers)
 ```
 
 Both scripts start with `pc02-off-gate`, which exits non-zero unless
@@ -36,7 +40,10 @@ object mid-upgrade. Both hooks also end in `|| true` / `exit 0`: if the API is u
 poweroff always continues (worst case = old behavior, node goes NotReady).
 
 Nothing about pc02 is lost by deleting the node: it carries no custom labels/taints, no
-Longhorn disks and no attached volumes, so a fresh Node object on boot loses nothing.
+Longhorn disks and no attached volumes, so a fresh Node object on boot loses nothing. The
+Longhorn node CR works the same way: deleting it is safe exactly because pc02 has no replicas
+(Longhorn's node controller removes the finalizer), and longhorn-manager recreates it when
+pc02 boots — this is what keeps `LonghornNodeDown` silent while the box is off.
 The long-term Prometheus already excludes pc02 from the federated node series
 (`monitoring/prometheus/prometheus-lt.yaml`), so the LT `ScrapeError` threshold is unaffected.
 
@@ -58,7 +65,7 @@ The long-term Prometheus already excludes pc02 from the federated node series
 | `install-remote.sh` | copied to pc02, run there as root | installs scripts/drop-in/kubeconfig with final modes, kubectl if missing, `daemon-reload`, smoke test |
 | `pc02-off-gate` | pc02 `/usr/local/bin` | gate: exit 0 only while the system is `stopping` |
 | `pc02-drain` | pc02 `/usr/local/bin` | `ExecStopPre`: cordon + drain (daemonsets ignored) |
-| `pc02-delnode` | pc02 `/usr/local/bin` | `ExecStopPost`: `kubectl delete node pc02` |
+| `pc02-delnode` | pc02 `/usr/local/bin` | `ExecStopPost`: `kubectl delete node pc02` + delete Longhorn node CR |
 | `k3s-agent.service.d/cleanup.conf` | pc02 `/etc/systemd/system/k3s-agent.service.d/` | drop-in with `TimeoutStopSec=180` + the two hooks |
 | `agent-node-cleanup.kubeconfig` | generated, gitignored | token-only kubeconfig (SA token ⇒ never commit), copied to pc02 `/root/.kube/` |
 
@@ -103,7 +110,8 @@ ssh pc02 'sudo KUBECONFIG=/root/.kube/agent-node-cleanup.kubeconfig kubectl get 
 # gate is inert during normal operation:
 ssh pc02 '/usr/local/bin/pc02-off-gate; echo $?'   # must print 1
 # full end-to-end: power off from HA, then
-kubectl get node pc02        # NotFound, no NotReady window, no alerts
+kubectl get node pc02                                    # NotFound, no NotReady window, no alerts
+kubectl -n longhorn-system get nodes.longhorn.io pc02   # NotFound (reappears on boot)
 ```
 
 `systemctl stop k3s-agent` on a *running* system must leave the node intact (gate blocks both
@@ -114,8 +122,10 @@ hooks) — that is the k3s-upgrade code path and is the main regression to check
 - **Reboot also triggers cleanup** (`is-system-running` is `stopping` for reboot too). Harmless
   here: the node re-registers seconds later. If that ever becomes annoying, extend the gate
   with a marker file written by a shutdown-only wrapper.
-- **Hard power loss / plug pull**: no hooks run, node lingers NotReady and alerts fire. That is
-  accepted — an unplanned outage *should* page.
+- **Hard power loss / plug pull**: no hooks run, node lingers NotReady (and its Longhorn node CR
+  stays, so `LonghornNodeDown` fires after 5 min) and alerts fire. That is accepted — an
+  unplanned outage *should* page. Recovery of the Longhorn CR alert without power: 
+  `kubectl -n longhorn-system delete nodes.longhorn.io pc02`.
 - **UpgradePlan note**: while pc02 is off and its node object is deleted, the `k3s-agent` plan
   simply has no node to upgrade — nothing to do. When pc02 is *on*, normal upgrade flow applies
   and the gate keeps these hooks out of it.
