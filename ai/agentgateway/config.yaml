@@ -47,23 +47,18 @@ llm:
         reference: halogen-qwen4-35b-a3b
       params:
         model: halogen-qwen4-35b-a3b
-    # external models via OpenRouter, e.g. model
-    # "openrouter/meta-llama/llama-3.3-70b-instruct:free" (prefix stripped
-    # upstream).
-    # Restricted to OpenRouter free models (":free" suffix). The rule must use
-    # llmRequest.model (the raw request body's "model" field), NOT llm.originalModel:
-    # the model-level authorization runs in resolve_concrete_model BEFORE the LLM
-    # request context is bound, and llm.originalModel is only populated when the
-    # route CEL context registers LLM attributes (model-level policies are not
-    # registered there). llmRequest is bound from the parsed body (ParsedJson),
-    # which resolve() populates before the authz check, so it is reliably available
-    # here. A failed require expression denies the request (fail-closed).
-    - name: "openrouter/*"
+    # external models via OpenRouter: clients send "openrouter/<upstream-id>",
+    # the prefix is stripped before forwarding. Listed explicitly (no
+    # wildcard), openrouter provider doesn't list models when using wildcard.
+    - name: "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"
       provider: openrouter
       params:
         apiKey: "$OPENROUTER_API_KEY"
       transformation:
         model: llmRequest.model.stripPrefix("openrouter/")
-      authorization:
-        rules:
-          - require: 'llmRequest.model.endsWith(":free")'
+    - name: "openrouter/nvidia/nemotron-3.5-super-vl:free"
+      provider: openrouter
+      params:
+        apiKey: "$OPENROUTER_API_KEY"
+      transformation:
+        model: llmRequest.model.stripPrefix("openrouter/")

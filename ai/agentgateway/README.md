@@ -14,7 +14,16 @@ and Prometheus metrics. No database.
 |-----------------------------|-------------------------------------------------------|
 | `halogen-qwen3.8-flash-next`| `halogen-qwen38-flash-next` Service in `ai-llm` (8731) |
 | `halogen-qwen4-35b-a3b`     | `halogen-qwen4-35b-a3b` Service in `ai-llm` (8731)     |
-| `openrouter/*`              | OpenRouter, prefix stripped, key from Secret, **only `:free` models** (CEL `require` on the model name, 403 otherwise) |
+| `openrouter/nvidia/nemotron-3-ultra-550b-a55b:free` | OpenRouter, `openrouter/` prefix stripped, key from Secret |
+| `openrouter/nvidia/nemotron-3.5-super-vl:free`      | OpenRouter, `openrouter/` prefix stripped, key from Secret |
+
+OpenRouter models are listed explicitly, not via an `openrouter/*` wildcard:
+only configured models are reachable (everything else is `model_not_found`),
+and they then show up in `/v1/models`. A wildcard would not expand anyway (the
+built-in model catalog has no openrouter entries), and a model-level CEL rule
+restricting to `:free` would fail closed on `GET /v1/models` (no request body
+to bind `llmRequest`) and hide the models from discovery. When OpenRouter
+deprecates or renames a free model, update this list and redeploy.
 
 Per-model Services mean the proxy addresses each Deployment directly; both
 models could technically serve at once now (RAM permitting, see
@@ -32,6 +41,9 @@ chart's PodMonitor). Not deployed as a Helm chart.
 
 - `config.yaml` → hash-named ConfigMap, mounted read-only → UI is read-only,
   config changes go through this file + redeploy (also rolls the pod).
+  `deploy.sh` applies with `--prune --prune-allowlist=core/v1/ConfigMap` (same
+  pattern as `homeassistant/mqtt-exporter/deploy.sh`), so stale hash-named
+  ConfigMaps from previous config edits are deleted on each redeploy.
 - `secrets.yaml` (gitignored, from template) → env `OPENROUTER_API_KEY` and
   `SESSION_KEY` (32 hex bytes, `openssl rand -hex 32`). `SESSION_KEY` is
   required: in `file` storage mode agentgateway otherwise generates a session
