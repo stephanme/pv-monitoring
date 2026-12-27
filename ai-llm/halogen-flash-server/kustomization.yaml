@@ -5,7 +5,7 @@ namespace: ai-llm
 
 images:
 - name: ghcr.io/peonist-ai/halogen-flash-server
-  newTag: 0.24.2
+  newTag: 0.25.0
 
 labels:
   - pairs:
