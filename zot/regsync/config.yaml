@@ -416,6 +416,18 @@ sync:
         - "1\\.1\\.[0-8]"
         - "1\\.0\\.\\d+"
         - "0\\..*"
+  - source: ghcr.io/agentgateway/agentgateway
+    target: registry.fritz.box/ghcr.io/agentgateway/agentgateway
+    type: repository
+    platforms: *x-platforms
+    tags:
+      allow:
+        - "v\\d+\\.\\d+\\.\\d+"
+      deny:
+        - "v1\\.8\\.1"
+        - "v1\\.8\\.0"
+        - "v1\\.[0-7]\\.\\d+"
+        - "v0\\..*"
   - source: ghcr.io/cloudnative-pg/cloudnative-pg
     target: registry.fritz.box/ghcr.io/cloudnative-pg/cloudnative-pg
     type: repository
@@ -491,6 +503,7 @@ sync:
       allow:
         - "\\d+\\.\\d+\\.\\d+"
       deny:
+        - "1\\.11\\.4"
         - "1\\.11\\.3"
         - "1\\.11\\.2"
         - "1\\.11\\.1"
@@ -723,8 +736,8 @@ sync:
       allow:
         - "\\d+\\.\\d+\\.\\d+"
       deny:
-        - "2\\.19\\.0"
-        - "2\\.1[0-8]\\.\\d+"
+        - "2\\.20\\.0"
+        - "2\\.1\\d\\.\\d+"
         - "2\\.\\d\\.\\d+"
         - "[0-1]\\..*"
   - source: quay.io/metallb/controller

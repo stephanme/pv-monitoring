@@ -14,7 +14,6 @@ labels:
 
 resources:
 - deployment.yaml
-- ingress.yaml
 
 # the pod spec both halogen-flash-server Deployments share
 patches:

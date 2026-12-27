@@ -1,0 +1,25 @@
+# Scrape of agentgateway's /metrics (port 15020, agentgateway_* metrics incl.
+# GenAI token usage histograms). Like the upstream chart's monitoring.yaml, but
+# as a ServiceMonitor through the Service instead of a PodMonitor; classic
+# histograms per the upstream defaults (its Grafana dashboard needs them).
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: agentgateway
+  labels:
+    release: prometheus # selected by the kube-prometheus-stack Prometheus CR
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: agentgateway
+      app.kubernetes.io/instance: agentgateway
+  scrapeClassicHistograms: true
+  scrapeProtocols:
+    - OpenMetricsText1.0.0
+    - OpenMetricsText0.0.1
+    - PrometheusText1.0.0
+    - PrometheusText0.0.4
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 15s

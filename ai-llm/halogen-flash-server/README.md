@@ -13,7 +13,10 @@ The model id is the `HALOGEN_MODEL_ID` label (the server's default per
 checkpoint family, listed at `/v1/models`); neither Deployment overrides it.
 
 **Note: Manual start required** — only one model is meant to run at a time
-(the Service has no per-model routing). Requires that `k3s-agent` service is
+(100 Gi + 40 Gi memory requests). Each Deployment has its own Service
+(`halogen-qwen38-flash-next`, `halogen-qwen4-35b-a3b`) used by the agentgateway
+proxy in `ai`; the shared Service + http://halogen.fritz.box are kept for the
+migration. Requires that `k3s-agent` service is
 running on pc02. Then scale one of the Deployments to 1 replica:
 
 ```

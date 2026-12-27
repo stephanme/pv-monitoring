@@ -1,0 +1,84 @@
+# Borrowed from the upstream standalone Helm chart
+# https://github.com/agentgateway/agentgateway/tree/main/controller/install/helm/agentgateway-standalone
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: agentgateway
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agentgateway
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+  template:
+    metadata:
+      labels:
+    spec:
+      serviceAccountName: agentgateway
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: agentgateway
+          image: ghcr.io/agentgateway/agentgateway
+          args:
+            - -f
+            - /config/config.yaml
+          env:
+            - name: RUST_BACKTRACE
+              value: "1"
+          envFrom:
+            - secretRef:
+                name: agentgateway-secrets
+          securityContext:
+            allowPrivilegeEscalation: false
+            privileged: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault
+            capabilities:
+              drop:
+                - ALL
+          ports:
+            # LLM API + UI on the default gateway listener (config.yaml)
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+            # Prometheus metrics endpoint
+            - name: metrics
+              containerPort: 15020
+              protocol: TCP
+          # agentgateway health endpoints (not published via the Service)
+          readinessProbe:
+            httpGet:
+              path: /healthz/ready
+              port: 15021
+            periodSeconds: 10
+          startupProbe:
+            httpGet:
+              path: /healthz/ready
+              port: 15021
+            periodSeconds: 1
+            timeoutSeconds: 2
+            failureThreshold: 60
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+      volumes:
+        - name: config
+          configMap:
+            name: agentgateway-config
+        - name: tmp
+          emptyDir: {}

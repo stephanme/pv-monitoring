@@ -9,9 +9,11 @@
 # HALOGEN_CHECKPOINT, memory request and model hostPath; the pod spec the two
 # share (GPU plumbing, probes, image, request defaults) lives once in
 # deployment-common.yaml, which kustomization.yaml patches onto both.
-# Both also share the app.kubernetes.io/name label injected by the labels
-# transformer, so the Service routes to whichever model is scaled up — only
-# one is meant to run at a time.
+# Both Deployments carry the app.kubernetes.io/name label injected by the
+# labels transformer plus a per-Deployment `model` label; the per-model
+# Services below route via model label + agentgateway (ai/agentgateway).
+# The shared Service still matches both — halogen.fritz.box keeps working
+# during the migration, but only gets meaningful routing while one model runs.
 kind: Deployment
 apiVersion: apps/v1
 metadata:
@@ -19,9 +21,11 @@ metadata:
 spec:
   selector:
     matchLabels:
+      model: halogen-qwen3.8-flash-next
   template:
     metadata:
       labels:
+        model: halogen-qwen3.8-flash-next
     spec:
       containers:
         - name: halogen-flash-server
@@ -43,6 +47,20 @@ spec:
             path: /var/lib/lemonade/user-models/halogen-qwen3.8-flash-next
             type: Directory
 ---
+apiVersion: v1
+kind: Service
+metadata:
+  name: halogen-qwen38-flash-next
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 8731
+      targetPort: http
+      protocol: TCP
+  selector:
+    model: halogen-qwen3.8-flash-next
+---
 kind: Deployment
 apiVersion: apps/v1
 metadata:
@@ -50,9 +68,11 @@ metadata:
 spec:
   selector:
     matchLabels:
+      model: halogen-qwen4-35b-a3b
   template:
     metadata:
       labels:
+        model: halogen-qwen4-35b-a3b
     spec:
       containers:
         - name: halogen-flash-server
@@ -76,12 +96,10 @@ spec:
             path: /var/lib/lemonade/user-models/halogen-qwen4-35b-a3b
             type: Directory
 ---
-# Service for all halogen-flash-server deployments
-# assumes that only one is running, to be replaced by litellm
 apiVersion: v1
 kind: Service
 metadata:
-  name: halogen-flash-server
+  name: halogen-qwen4-35b-a3b
 spec:
   type: ClusterIP
   ports:
@@ -90,3 +108,4 @@ spec:
       targetPort: http
       protocol: TCP
   selector:
+    model: halogen-qwen4-35b-a3b

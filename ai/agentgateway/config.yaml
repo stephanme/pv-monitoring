@@ -1,0 +1,69 @@
+# yaml-language-server: $schema=https://agentgateway.dev/schema/config
+# agentgateway standalone config (https://agentgateway.dev/docs/standalone/latest/).
+# Mounted read-only from a ConfigMap — changes made in the UI are not persisted,
+# edit this file and re-deploy instead.
+config:
+  # file storage (what the upstream Helm chart sets for its readonly mode)
+  storage:
+    mode: file
+
+# one listener serving the LLM API (/v1/...), the UI (/ui) and MCP on one port
+gateways:
+  default:
+    port: 8080
+
+ui: {}
+
+llm:
+  providers:
+    # the two halogen-flash-server Deployments in the ai-llm namespace, each
+    # via its own per-model Service. (The legacy shared Service
+    # halogen-flash-server.ai-llm only backs halogen.fritz.box during the
+    # migration.) baseUrl lives in the provider-level params (v1.8 schema);
+    # custom.formats only declares the wire format.
+    - name: halogen-qwen38-flash-next
+      provider:
+        custom:
+          formats:
+            - type: completions
+      params:
+        baseUrl: http://halogen-qwen38-flash-next.ai-llm.svc.cluster.local:8731/v1
+    - name: halogen-qwen4-35b-a3b
+      provider:
+        custom:
+          formats:
+            - type: completions
+      params:
+        baseUrl: http://halogen-qwen4-35b-a3b.ai-llm.svc.cluster.local:8731/v1
+  models:
+    # exposed names match the halogen server's own model ids at /v1/models
+    - name: halogen/qwen3.8-flash-next
+      provider:
+        reference: halogen-qwen38-flash-next
+      params:
+        model: halogen-qwen3.8-flash-next
+    - name: halogen/qwen4-35b-a3b
+      provider:
+        reference: halogen-qwen4-35b-a3b
+      params:
+        model: halogen-qwen4-35b-a3b
+    # external models via OpenRouter, e.g. model
+    # "openrouter/meta-llama/llama-3.3-70b-instruct:free" (prefix stripped
+    # upstream).
+    # Restricted to OpenRouter free models (":free" suffix). The rule must use
+    # llmRequest.model (the raw request body's "model" field), NOT llm.originalModel:
+    # the model-level authorization runs in resolve_concrete_model BEFORE the LLM
+    # request context is bound, and llm.originalModel is only populated when the
+    # route CEL context registers LLM attributes (model-level policies are not
+    # registered there). llmRequest is bound from the parsed body (ParsedJson),
+    # which resolve() populates before the authz check, so it is reliably available
+    # here. A failed require expression denies the request (fail-closed).
+    - name: "openrouter/*"
+      provider: openrouter
+      params:
+        apiKey: "$OPENROUTER_API_KEY"
+      transformation:
+        model: llmRequest.model.stripPrefix("openrouter/")
+      authorization:
+        rules:
+          - require: 'llmRequest.model.endsWith(":free")'

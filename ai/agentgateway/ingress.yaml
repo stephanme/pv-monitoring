@@ -1,0 +1,18 @@
+# http://llm.fritz.box — plain http, LAN name (needs a kube-system/dnsmasq
+# entry pointing llm.fritz.box at the MetalLB Traefik VIP, like
+# halogen.fritz.box). Serves the OpenAI-compatible API (/v1/...) and the
+# agentgateway UI (/ui). No auth, LAN-only like the other fritz.box services.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: agentgateway
+  namespace: ai
+spec:
+  entryPoints:
+    - web
+  routes:
+    - kind: Rule
+      match: Host(`llm.fritz.box`)
+      services:
+        - name: agentgateway
+          port: 8080
