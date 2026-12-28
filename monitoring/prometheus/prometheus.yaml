@@ -22,6 +22,10 @@ spec:
       upgradeJob:
         enabled: true
         forceConflicts: true
+        image:
+          kubectl:
+            # renovate: datasource=docker depName=registry.k8s.io/kubectl
+            tag: "v1.38.0"
 
     # etcd monitoring. See https://github.com/cablespaghetti/k3s-monitoring/issues/4
     #
