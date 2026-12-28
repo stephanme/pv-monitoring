@@ -78,7 +78,7 @@ spec:
         - name: halogen-flash-server
           env:
             - name: HALOGEN_CHECKPOINT
-              value: /models/qwen4-35b-a3b-ht4.hgn
+              value: /models/qwen4-35b-a3b-ht5.hgn
             - name: HALOGEN_VISION_TOWER
               value: "1"
           resources:
@@ -93,7 +93,7 @@ spec:
         # tower beside it — the engine finds the companions by filename
         - name: models
           hostPath:
-            path: /home/stephan/models/halogen-qwen4-35b-a3b-ht4
+            path: /home/stephan/models/halogen-qwen4-35b-a3b-ht5
             type: Directory
 ---
 apiVersion: v1
