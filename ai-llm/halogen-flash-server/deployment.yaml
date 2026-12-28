@@ -44,7 +44,7 @@ spec:
         # tower beside it — the engine finds the companions by filename
         - name: models
           hostPath:
-            path: /var/lib/lemonade/user-models/halogen-qwen3.8-flash-next
+            path: /home/stephan/models/halogen-qwen3.8-flash-next
             type: Directory
 ---
 apiVersion: v1
@@ -93,7 +93,7 @@ spec:
         # tower beside it — the engine finds the companions by filename
         - name: models
           hostPath:
-            path: /var/lib/lemonade/user-models/halogen-qwen4-35b-a3b
+            path: /home/stephan/models/halogen-qwen4-35b-a3b-ht4
             type: Directory
 ---
 apiVersion: v1
